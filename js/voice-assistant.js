@@ -33,68 +33,41 @@
     return s;
   }
 
-  // Chuẩn hóa lỗi nhận diện âm thanh thường gặp của Google Web Speech API
-  function normalizeTranscript(rawTranscript, students) {
+  // Keep raw transcript intact (trim punctuation and extra spaces only, never alter or inject words)
+  function normalizeTranscript(rawTranscript) {
     if (!rawTranscript) return '';
-    let text = rawTranscript.trim();
-
-    // Loại bỏ ký tự đặc biệt ở đầu câu mà Google STT có thể chèn vào (dấu gạch ngang, ba chấm, ngoặc...)
-    text = text.replace(/^[-–—.…,:;!?~"'\s]+/, '');
-
-    // Biến thể đồng âm Google STT miền Nam/Trung hay nghe nhầm từ "Cộng" thành "cọc", "cộc", "cột", "cọt", "cọng", "công"...
-    const congVariants = 'cọc|cộc|cột|cọt|cọng|cổng|công|cống|chọn|chọng|chọc|chổng|chộng|cuộn|cũn|cọp|cộp';
-    // Biến thể đồng âm Google STT hay nghe nhầm từ "Trừ" thành "trần", "từ", "trực", "chừ", "chữ", "trú", "trúng", "trả", "chờ"...
-    const truVariants = 'trần|từ|trực|chừ|chữ|trú|trúng|trả|chờ';
-
-    // 1. Chuẩn hóa đại từ mở đầu: "Cô", "Thầy", "Em", "Tôi", "Bạn", "Xin", "Hãy", "Làm ơn"
-    // Ví dụ: "Cô cộng...", "Cô cọc...", "Cô cộc...", "Cô khen...", "Cô cho..." -> "Cộng "
-    text = text.replace(new RegExp('^(?:cô|thầy|em|tôi|bạn|xin|hãy|vui lòng|làm ơn)\\s+(?:cộng|khen|thưởng|tặng|thêm|cho|' + congVariants + ')\\s+', 'iu'), 'Cộng ');
-    text = text.replace(new RegExp('^(?:cô|thầy|em|tôi|bạn|xin|hãy|vui lòng|làm ơn)\\s+(?:trừ|bớt|phạt|nhắc\\s+nhở|nhắc|' + truVariants + ')\\s+', 'iu'), 'Trừ ');
-
-    // 2. Chuẩn hóa "cho bạn / cho bé / cho em" ở đầu câu thành "Cộng "
-    text = text.replace(/^cho\s+(?:bạn|bé|em|học sinh)?\s+/iu, 'Cộng ');
-
-    // 3. Chuẩn hóa chuỗi các từ nghe nhầm như "cọc", "cọc cọc", "cọc, cọc" ở đầu câu hoặc đứng độc lập
-    text = text.replace(new RegExp('^(?:' + congVariants + ')(?:[\\s,;]+(?:' + congVariants + '))*(?:\\s+|$)', 'iu'), 'Cộng ');
-    text = text.replace(new RegExp('^(?:' + truVariants + ')\\s+(?=(?:cho\\s+|bạn\\s+|bé\\s+|em\\s+)?[A-ZÀ-Ỹa-zà-ỹ0-9])', 'iu'), 'Trừ ');
-
-    // 4. Chuẩn hóa "... [từ nghe nhầm cọc/cộc] + [tên học sinh hoặc số điểm]" ở bất kỳ vị trí nào
-    text = text.replace(new RegExp('(?:^|[\\s,;])(?:' + congVariants + ')(?:[\\s,;]+(?:' + congVariants + '))*\\s+(?=(?:cho\\s+|bạn\\s+|bé\\s+|em\\s+)?[A-ZÀ-Ỹa-zà-ỹ0-9])', 'giu'), ' Cộng ');
-
-    // 5. Chuẩn hóa các từ thưởng/khen ở đầu câu thành "Cộng " để thống nhất cú pháp
-    text = text.replace(/^(?:khen\s+thưởng|khen|thưởng|tặng|thêm)\s+/iu, 'Cộng ');
-
-    // 6. Chuẩn hóa các từ trừ/phạt ở đầu câu thành "Trừ "
-    text = text.replace(/^(?:nhắc\s+nhở|bớt|phạt|thu\s+lại)\s+/iu, 'Trừ ');
-
-    return text.trim().replace(/\s+/g, ' ');
+    return rawTranscript
+      .trim()
+      .replace(/^[-–—.…,:;!?~"'\s]+/, '')
+      .replace(/\s+/g, ' ')
+      .trim();
   }
 
   // Chuyển đổi từ ngữ chỉ số lượng tiếng Việt thành số
-  function parseVietnameseNumber(text, targetGroupId = null) {
+  function parseVietnameseNumber(text) {
     if (!text) return null;
-    let clean = removeVietnameseTones(text);
+    const rawLower = text.toLowerCase();
 
-    // Loại bỏ số của tổ/nhóm (ví dụ: "tổ 1", "tổ 2", "nhóm 3") để không bắt nhầm số tổ thành số điểm
-    clean = clean.replace(/\b(?:to|nhom)\s+[1-4]\b/gi, ' ');
-
-    // Tìm số dạng chữ số trực tiếp: 1, 2, 5, 10, ... (kèm từ điểm/sao/diem hoặc đứng độc lập)
-    const digitMatch = clean.match(/\b(\d+)\s*(diem|sao|star|d|p)?\b/);
+    // Tìm số dạng chữ số trực tiếp: 1, 2, 5, 10, ...
+    const digitMatch = rawLower.match(/\b(\d+)\s*(?:điểm|diem|sao|star|d|p)?\b/);
     if (digitMatch) {
       return parseInt(digitMatch[1], 10);
     }
 
+    // Protect "tâm" (circumflex â) so it is never confused with "tám" (8) after tone stripping
+    let clean = removeVietnameseTones(rawLower.replace(/tâm/gi, ' ___tam_word___ '));
+    clean = clean.replace(/\b(?:to|nhom)\s+[1-4]\b/gi, ' ');
+
     const numMap = {
-      'muoi lam': 15, 'mười lăm': 15, 'hai muoi': 20, 'hai mươi': 20,
-      'nua': 1, 'nửa': 1, 'mot': 1, 'một': 1, 'mốt': 1,
-      'hai': 2, 'ba': 3, 'bon': 4, 'bốn': 4,
-      'nam': 5, 'năm': 5, 'sau': 6, 'sáu': 6,
-      'bay': 7, 'bảy': 7, 'bẩy': 7, 'tam': 8, 'tám': 8,
-      'chin': 9, 'chín': 9, 'muoi': 10, 'mười': 10
+      'muoi lam': 15, 'hai muoi': 20,
+      'nua': 1, 'mot': 1,
+      'hai': 2, 'ba': 3, 'bon': 4,
+      'nam': 5, 'sau': 6, 'bay': 7,
+      'tam': 8, 'chin': 9, 'muoi': 10
     };
 
     for (const [w, n] of Object.entries(numMap)) {
-      if (new RegExp('\\b' + removeVietnameseTones(w) + '\\s*(diem|sao)?\\b', 'i').test(clean)) {
+      if (new RegExp('\\b' + w + '\\s*(?:diem|sao)?\\b', 'i').test(clean)) {
         return n;
       }
     }
@@ -275,7 +248,7 @@
         this.recognition.lang = 'vi-VN';
         this.recognition.continuous = true; // Bật continuous để không bị Chrome tự ngắt giữa chừng
         this.recognition.interimResults = true; // Bật stream thời gian thực để cô thấy chữ ngay khi nói
-        this.recognition.maxAlternatives = 5; // Lấy nhiều phương án để bắt lỗi STT tốt nhất
+        this.recognition.maxAlternatives = 1; // Chỉ lấy phương án chính xác nhất, tránh phương án phụ gây thêm/sửa từ
 
         this.recognition.onstart = () => {
           this.isListening = true;
@@ -563,10 +536,8 @@
       }
       if (confirmBtn) confirmBtn.style.display = 'none';
 
-      // Tự động chuẩn hóa các âm nghe nhầm như "cọc", "cộc", "cọc cọc" thành "Cộng" ngay trên giao diện
-      let displayText = interimText || '';
-      const congPattern = '(?:cọc|cộc|cột|cọt|cọng|cổng|công|cống|chọn|chọng|chọc|cuộn|cũn)';
-      displayText = displayText.replace(new RegExp('\\b' + congPattern + '(?:[\\s,;]+' + congPattern + ')*\\b', 'giu'), 'Cộng');
+      // Keep exact interim text without substituting words
+      const displayText = (interimText || '').trim();
 
       this.currentInterimText = displayText;
 
@@ -653,58 +624,21 @@
       this.showStatusToast(reason, '⚠️');
     }
 
-    // Xử lý câu lệnh nhận diện theo cấu trúc chuẩn: [Cộng / Trừ] + [Tên học sinh] + [Số điểm]
-    processCommand(transcript, alternatives = []) {
+    // Parse and prepare the exact spoken transcript without substituting alternatives
+    processCommand(transcript) {
       if (!transcript) return;
 
       const data = (window.StorageManager && window.StorageManager.loadData()) || { students: [] };
       const students = data.students || [];
-
-      // Thử phân tích qua tất cả các phương án nhận diện (candidates)
-      const candidates = [transcript, ...(alternatives || [])];
-      let bestCommand = null;
-
-      // Kiểm tra xem câu gốc (candidate 0) có ý định TRỪ rõ ràng hay không
-      const rawFirstCand = (candidates[0] || '').toLowerCase();
-      const normFirstCand = normalizeTranscript(candidates[0] || '', students).toLowerCase();
-      const firstCandIsNegative = /^(?:trừ|bớt|phạt|nhắc|rút|hạ)\b/i.test(normFirstCand) ||
-        /\b(?:trừ|bớt|phạt|thu lại)\b/i.test(rawFirstCand);
-
-      for (const cand of candidates) {
-        if (!cand) continue;
-        const normalized = normalizeTranscript(cand, students);
-        const parsed = this.parseCommandGrammar(cand, normalized, students);
-        const hasTarget = (parsed.students && parsed.students.length > 0) || parsed.student || parsed.isClassWide || parsed.targetGroupId;
-        if (hasTarget) {
-          // Nếu câu gốc ban đầu là lệnh TRỪ, tuyệt đối không chấp nhận candidate phụ đảo ngược thành CỘNG
-          if (firstCandIsNegative && !parsed.isNegative) {
-            continue;
-          }
-          // Ưu tiên phương án nhận diện có hành động rõ ràng (Cộng hoặc Trừ)
-          if (parsed.actionFound) {
-            bestCommand = parsed;
-            break;
-          }
-          if (!bestCommand) {
-            bestCommand = parsed;
-          }
-        }
-      }
-
-      // Fallback về transcript gốc nếu không khớp
-      if (!bestCommand) {
-        const normalized = normalizeTranscript(transcript, students);
-        bestCommand = this.parseCommandGrammar(transcript, normalized, students);
-      }
+      const normalized = normalizeTranscript(transcript);
+      const bestCommand = this.parseCommandGrammar(transcript, normalized, students);
 
       this.executeParsedCommand(bestCommand, students);
     }
 
     // Bộ phân tích ngữ pháp tiếng Việt theo cú pháp chuẩn của giáo viên
     parseCommandGrammar(raw, normalized, students) {
-      let clean = removeVietnameseTones(normalized);
-      // Chuẩn hóa biến thể coc, cot, cop, choc trong clean thành cong
-      clean = clean.replace(/\b(?:coc|cot|cop|choc)(?:[\s,;]+(?:coc|cot|cop|choc))*\b/g, 'cong');
+      const clean = removeVietnameseTones(normalized);
 
       // 1. Kiểm tra lệnh cho CẢ LỚP hoặc CHO TỔ
       const isClassWide = clean.includes('ca lop') || clean.includes('toan lop') || clean.includes('tat ca lop') || clean.includes('tat ca cac ban');
@@ -803,10 +737,6 @@
         } else if (hasSpecificPraise && !hasSpecificViolation) {
           isNegative = false;
           actionFound = true;
-        } else {
-          // Mặc định an toàn cho giáo viên: Luôn là CỘNG ĐIỂM KHEN THƯỞNG
-          isNegative = false;
-          actionFound = true;
         }
       }
 
@@ -878,10 +808,9 @@
       // 5.2. Nếu không có từ "vì/do...", kiểm tra phần nội dung phía sau tên học sinh và số điểm
       if (!naturalReason && (normalized || raw)) {
         let remnant = normalized || raw;
-        const congVariants = 'cọc|cộc|cột|cọt|cọng|cổng|công|cống|chọn|chọng|chọc|cuộn|cũn|cọp|cộp';
         remnant = remnant.replace(/^(?:cô|thầy|em|tôi|bạn|xin|hãy|vui lòng|làm ơn)\s+/iu, '');
-        remnant = remnant.replace(new RegExp('^(?:' + congVariants + '|cộng|khen|thưởng|tặng|thêm|trừ|bớt|phạt|nhắc|nhắc\\s+nhở|cho)(?:[\\s,;]+(?:' + congVariants + '))*\\s*', 'iu'), '');
-        remnant = remnant.replace(/^(?:cho\\s+)?(?:bạn|bé|em|học sinh)?\s+/iu, '');
+        remnant = remnant.replace(/^(?:cộng|khen|thưởng|tặng|thêm|trừ|bớt|phạt|nhắc|nhắc\s+nhở|cho)\s*/iu, '');
+        remnant = remnant.replace(/^(?:cho\s+)?(?:bạn|bé|em|học sinh)?\s+/iu, '');
         if (Array.isArray(students)) {
           students.forEach(s => {
             remnant = remnant.replace(new RegExp('\\b(?:cho\\s+|của\\s+|bạn\\s+|bé\\s+|em\\s+)?' + s.name + '\\b', 'giu'), '');
@@ -962,36 +891,32 @@
       };
     }
 
-    // Tìm kiếm toàn bộ học sinh được nhắc tên trong câu nói (hỗ trợ gọi nhiều bạn cùng lúc)
+    // Strict student name matching: full name, 2-word suffix, or prefixed single unique name only
     findAllStudentMatches(cleanTranscript, students) {
       if (!students || students.length === 0 || !cleanTranscript) return [];
 
-      // Sắp xếp theo độ dài họ tên giảm dần (để "Phạm Bảo Hân" được ưu tiên trước "Bảo Hân")
       const sortedStudents = [...students].sort((a, b) => b.name.length - a.name.length);
-
-      // Chuẩn hóa đồng âm i và y (Huyền Mi <=> Huyền My, Vy Lê <=> Vi Lê, Hải Yến <=> Hải Iến)
       const normVowels = (str) => removeVietnameseTones(str).toLowerCase().replace(/y/g, 'i');
       let workingText = ' ' + normVowels(cleanTranscript) + ' ';
       const matchedWithIndex = [];
       const matchedIds = new Set();
 
-      // Bước 1: Khớp chính xác cả họ tên (vd: 'pham bao han', 'minh an', 'gia hung', 'quoc an', 'huyen my' / 'huyen mi')
+      // Step 1: Exact full name match
       for (const s of sortedStudents) {
         const sClean = normVowels(s.name);
         if (!sClean) continue;
-        const reg = new RegExp('\\b' + sClean + '\\b', 'i');
+        const reg = new RegExp('(^|[^a-z0-9])' + sClean + '([^a-z0-9]|$)', 'i');
         const match = workingText.match(reg);
         if (match) {
           if (!matchedIds.has(s.id)) {
             matchedWithIndex.push({ student: s, index: match.index });
             matchedIds.add(s.id);
           }
-          workingText = workingText.replace(reg, ' ___ ');
+          workingText = workingText.replace(new RegExp(sClean, 'gi'), ' ___ ');
         }
       }
 
-      // Bước 2: Khớp 2 từ cuối nếu tên có 3 từ trở lên (vd: 'Bảo Hân' trong 'Phạm Bảo Hân')
-      // Chỉ khớp nếu 2 từ cuối này KHÔNG trùng với tên đầy đủ của bạn khác đã có
+      // Step 2: Last 2 words for 3+ word names when unambiguous
       for (const s of sortedStudents) {
         if (matchedIds.has(s.id)) continue;
         const parts = normVowels(s.name).split(' ');
@@ -999,24 +924,18 @@
           const twoLast = parts.slice(-2).join(' ');
           const isConflict = students.some(other => other.id !== s.id && normVowels(other.name) === twoLast);
           if (!isConflict) {
-            const reg = new RegExp('\\b' + twoLast + '\\b', 'i');
+            const reg = new RegExp('(^|[^a-z0-9])' + twoLast + '([^a-z0-9]|$)', 'i');
             const match = workingText.match(reg);
             if (match) {
               matchedWithIndex.push({ student: s, index: match.index });
               matchedIds.add(s.id);
-              workingText = workingText.replace(reg, ' ___ ');
+              workingText = workingText.replace(new RegExp(twoLast, 'gi'), ' ___ ');
             }
           }
         }
       }
 
-      // Bước 3: Khớp tên gọi đơn duy nhất trong lớp (nếu trong lớp chỉ có 1 bạn mang tên này)
-      // Ví dụ: chỉ có 1 bạn tên Hưng (Gia Hưng), 1 bạn tên Yến (Hải Yến), 1 bạn tên Thảo (Hương Thảo)
-      const stopwords = new Set([
-        'di', 'cho', 'va', 'ra', 'co', 'em', 'ban', 'con', 'lop', 'to', 'cac', 'nhe', 'nha',
-        'mot', 'hai', 'ba', 'bon', 'nam', 'sau', 'bay', 'tam', 'chin', 'muoi',
-        'bot', 'khen', 'thuong', 'phat', 'nhac', 'ha', 'rut'
-      ]);
+      // Step 3: Single unique last name ONLY when preceded by "bạn / bé / em / học sinh"
       const lastNameCounts = {};
       students.forEach(s => {
         const parts = normVowels(s.name).split(' ');
@@ -1024,65 +943,22 @@
         if (l) lastNameCounts[l] = (lastNameCounts[l] || 0) + 1;
       });
 
+      const prefixRegex = '(?:ban|be|em|hoc sinh)\\s+';
       for (const s of sortedStudents) {
         if (matchedIds.has(s.id)) continue;
         const parts = normVowels(s.name).split(' ');
         const l = parts[parts.length - 1];
-        if (!l || stopwords.has(l)) continue;
+        if (!l || lastNameCounts[l] !== 1) continue;
 
-        if (lastNameCounts[l] === 1) {
-          const reg = new RegExp('\\b' + l + '\\b', 'i');
-          const match = workingText.match(reg);
-          if (match) {
-            // Nếu từ trùng là 'tran' hoặc 'tru' hoặc 'cong' nhưng lại nằm ngay đầu câu lệnh (vị trí của động từ Trừ/Cộng bị nghe nhầm), bỏ qua
-            if ((l === 'tran' || l === 'tru' || l === 'cong') && match.index <= 2) {
-              continue;
-            }
-            matchedWithIndex.push({ student: s, index: match.index });
-            matchedIds.add(s.id);
-            workingText = workingText.replace(reg, ' ___ ');
-          }
-        }
-      }
-
-      // Bước 4: Khớp mờ ngữ âm (Fuzzy Phonetic Matching) cho trường hợp Google STT nghe lệch âm
-      // Ví dụ: Bảo Lam nghe thành "Bảo Lan", Bảo Trân thành "Bảo Trâm", Tuệ Tâm thành "Tuệ Tân", Hà Kha thành "Hà Ca", Đăng Khôi thành "Đăng Côi", Ánh Dương thành "Ánh Giương"
-      let phoneticWorkingText = ' ' + toPhoneticKey(workingText) + ' ';
-
-      // Bước 4.1: Khớp cả họ tên theo mã ngữ âm (toPhoneticKey)
-      for (const s of sortedStudents) {
-        if (matchedIds.has(s.id)) continue;
-        const sKey = toPhoneticKey(s.name);
-        if (!sKey) continue;
-        const reg = new RegExp('\\b' + sKey + '\\b', 'i');
-        const match = phoneticWorkingText.match(reg);
+        const reg = new RegExp('(^|[^a-z0-9])' + prefixRegex + l + '([^a-z0-9]|$)', 'i');
+        const match = workingText.match(reg);
         if (match) {
           matchedWithIndex.push({ student: s, index: match.index });
           matchedIds.add(s.id);
-          phoneticWorkingText = phoneticWorkingText.replace(reg, ' ___ ');
+          workingText = workingText.replace(new RegExp(prefixRegex + l, 'gi'), ' ___ ');
         }
       }
 
-      // Bước 4.2: Khớp 2 từ cuối theo mã ngữ âm cho tên từ 3 từ trở lên
-      for (const s of sortedStudents) {
-        if (matchedIds.has(s.id)) continue;
-        const parts = normVowels(s.name).split(' ');
-        if (parts.length >= 3) {
-          const twoLastKey = toPhoneticKey(parts.slice(-2).join(' '));
-          const isConflict = students.some(other => other.id !== s.id && toPhoneticKey(other.name) === twoLastKey);
-          if (!isConflict) {
-            const reg = new RegExp('\\b' + twoLastKey + '\\b', 'i');
-            const match = phoneticWorkingText.match(reg);
-            if (match) {
-              matchedWithIndex.push({ student: s, index: match.index });
-              matchedIds.add(s.id);
-              phoneticWorkingText = phoneticWorkingText.replace(reg, ' ___ ');
-            }
-          }
-        }
-      }
-
-      // Sắp xếp lại danh sách học sinh theo đúng thứ tự xuất hiện trong câu nói của giáo viên
       matchedWithIndex.sort((a, b) => a.index - b.index);
       return matchedWithIndex.map(m => m.student);
     }
@@ -1126,18 +1002,12 @@
         return;
       }
 
-      // Hiển thị câu lệnh kèm thời gian đếm ngược 3.2s để cô có toàn quyền kiểm soát và hủy nếu cần
-      this.updateTranscriptDisplay(cmd.raw, cmd, true);
-
-      // Lưu lại lệnh đang chờ xác nhận
+      // Wait for explicit user confirmation ([✔ Chốt] or [✖ Hủy]) — no auto-confirm timer
       clearTimeout(this.pendingExecutionTimer);
+      this.pendingExecutionTimer = null;
       this.pendingExecutionCmd = cmd;
       this.pendingExecutionStudents = students;
-
-      // Đếm ngược 3.2s trước khi chốt áp dụng điểm (nếu cô bấm [✖ Hủy] hoặc Esc sẽ bị hủy ngay lập tức, hoặc bấm [✔ Chốt] để thực hiện ngay)
-      this.pendingExecutionTimer = setTimeout(() => {
-        this.confirmPendingCommand();
-      }, 3200);
+      this.updateTranscriptDisplay(cmd.raw, cmd, true);
     }
 
     // Chốt lệnh áp dụng điểm ngay
@@ -1440,7 +1310,7 @@
           }
         } else {
           setTimeout(() => {
-            if (!this.isListening && liveBar) {
+            if (!this.isListening && !this.pendingExecutionCmd && liveBar) {
               liveBar.classList.remove('active');
             }
           }, 1200);
@@ -1475,10 +1345,8 @@
         chipsEl.innerHTML = '';
       }
 
-      // Tự động chuẩn hóa câu chữ hiển thị nếu Google STT nghe nhầm "cọc", "cộc"
-      let cleanRaw = rawText || '';
-      const congPattern = '(?:cọc|cộc|cột|cọt|cọng|cổng|công|cống|chọn|chọng|chọc|cuộn|cũn)';
-      cleanRaw = cleanRaw.replace(new RegExp('\\b' + congPattern + '(?:[\\s,;]+' + congPattern + ')*\\b', 'giu'), 'Cộng');
+      // Keep exact raw text without substituting words
+      const cleanRaw = (rawText || '').trim();
 
       // 1. Trường hợp không rõ Cộng hay Trừ
       if (parsedCmd && parsedCmd.actionUnknown) {
@@ -1536,7 +1404,7 @@
         if (liveBar && liveText) {
           liveBar.classList.add('active');
           if (isPending) {
-            liveText.innerHTML = `✨ <strong>Đã nhận diện:</strong> ${actionBadge} ${prefix}<strong>${targetText}</strong> <span style="font-size: 11.5px; color: #F59E0B; margin-left: 6px;">(tự chốt sau 3s, hoặc bấm ✔ Chốt / ✖ Hủy)</span>`;
+            liveText.innerHTML = `✨ <strong>Đã nhận diện:</strong> ${actionBadge} ${prefix}<strong>${targetText}</strong> <span style="font-size: 11.5px; color: #F59E0B; margin-left: 6px;">(Bấm ✔ Chốt để thực hiện hoặc ✖ Hủy để bỏ)</span>`;
             if (cancelBtn) cancelBtn.style.display = 'inline-flex';
             if (confirmBtn) confirmBtn.style.display = 'inline-flex';
           } else {
