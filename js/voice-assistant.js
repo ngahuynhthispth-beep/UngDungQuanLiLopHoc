@@ -107,6 +107,8 @@
       // Quản lý streaming văn bản thời gian thực và debounce chốt câu
       this.speechFinalDebounceTimer = null;
       this.currentInterimText = '';
+      this.sessionPrefixText = '';
+      this.lastSessionFinal = '';
       this.isManualStop = false;
       this.pendingExecutionCmd = null;
       this.pendingExecutionStudents = null;
@@ -128,7 +130,7 @@
         if (v && v.length) {
           this.cachedVoices = v;
         }
-      } catch (e) {}
+      } catch (e) { }
     }
 
     getAudioPlayer() {
@@ -157,7 +159,7 @@
         player.src = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
         const p = player.play();
         if (p !== undefined) {
-          p.then(() => player.pause()).catch(() => {});
+          p.then(() => player.pause()).catch(() => { });
         }
       }
       this.loadVoices();
@@ -257,10 +259,14 @@
 
         this.recognition.onend = () => {
           if (this.isListening && !this.isManualStop) {
+            if (this.lastSessionFinal) {
+              this.sessionPrefixText = [this.sessionPrefixText, this.lastSessionFinal].filter(Boolean).join(' ').trim();
+              this.lastSessionFinal = '';
+            }
             try {
               this.recognition.start();
               return;
-            } catch (err) {}
+            } catch (err) { }
           }
           this.isListening = false;
           this.updateUiState(false, 'webspeech');
@@ -268,8 +274,10 @@
 
         this.recognition.onerror = (event) => {
           console.warn('Lỗi nhận diện Web Speech:', event.error);
-          if (event.error === 'no-speech') {
-            // Không phát chuông lỗi khi chỉ là im lặng tạm thời
+          if (event.error === 'no-speech' || (event.error === 'aborted' && this.isManualStop)) {
+            return;
+          }
+          if (event.error === 'aborted' && this.isListening && !this.isManualStop) {
             return;
           }
           this.isListening = false;
@@ -284,63 +292,58 @@
         };
 
         this.recognition.onresult = (event) => {
-          let interimText = '';
-          let currentFinal = '';
-          const alternatives = [];
+          let sessionFinal = '';
+          let sessionInterim = '';
 
-          // Chỉ lấy kết quả từ lượt nói hiện tại (từ event.resultIndex), tuyệt đối không gom câu cũ của các lượt trước
-          for (let i = event.resultIndex; i < event.results.length; i++) {
+          // Accumulate all finalized and interim segments of this session so long sentences never lose their beginning
+          for (let i = 0; i < event.results.length; i++) {
             const res = event.results[i];
+            const t = (res[0] && res[0].transcript) ? res[0].transcript.trim() : '';
+            if (!t) continue;
             if (res.isFinal) {
-              const t = res[0].transcript.trim();
-              if (t) {
-                currentFinal += (currentFinal ? ' ' : '') + t;
-              }
-              for (let a = 0; a < res.length; a++) {
-                if (res[a] && res[a].transcript) {
-                  alternatives.push(res[a].transcript.trim());
-                }
-              }
+              sessionFinal += (sessionFinal ? ' ' : '') + t;
             } else {
-              interimText += (interimText ? ' ' : '') + res[0].transcript.trim();
+              sessionInterim += (sessionInterim ? ' ' : '') + t;
             }
           }
 
-          // Cập nhật streaming thời gian thực lên màn hình
-          const liveText = interimText || currentFinal;
-          if (liveText) {
-            this.updateInterimDisplay(liveText);
+          this.lastSessionFinal = sessionFinal;
+          const fullFinal = [this.sessionPrefixText, sessionFinal].filter(Boolean).join(' ').trim();
+          const fullLive = [fullFinal, sessionInterim].filter(Boolean).join(' ').trim();
+
+          if (fullLive) {
+            this.updateInterimDisplay(fullLive);
           }
 
-          // Xử lý thông minh khi cô đang nói:
-          // Nếu vẫn đang có interimText (cô đang nói dở), xóa timer để không bao giờ bị ngắt câu giữa chừng.
-          if (interimText) {
+          // While user is still speaking (interim results active), keep waiting without cutting off
+          if (sessionInterim) {
             clearTimeout(this.speechFinalDebounceTimer);
             return;
           }
 
-          if (currentFinal) {
+          if (fullFinal) {
             clearTimeout(this.speechFinalDebounceTimer);
 
-            // Kiểm tra xem câu đã đủ cấu trúc (hành động + đối tượng + điểm) hay chưa
             let isComplete = false;
             try {
               const data = (window.StorageManager && window.StorageManager.loadData()) || {};
               const students = data.students || [];
-              const norm = normalizeTranscript(currentFinal, students);
-              const parsed = this.parseCommandGrammar(currentFinal, norm, students);
+              const norm = normalizeTranscript(fullFinal);
+              const parsed = this.parseCommandGrammar(fullFinal, norm, students);
               const hasTarget = (parsed.students && parsed.students.length > 0) || parsed.student || parsed.isClassWide || parsed.targetGroupId;
               if (parsed.actionFound && hasTarget && parsed.points) {
                 isComplete = true;
               }
-            } catch (err) {}
+            } catch (err) { }
 
-            // Debounce thông minh: chờ hoàn tất câu rồi mới chốt lệnh
-            const debounceMs = isComplete ? 600 : 1800;
+            // Wait long enough (1.4s complete / 2.2s incomplete) so the teacher can finish reasons or multiple names naturally
+            const debounceMs = isComplete ? 1400 : 2200;
 
             this.speechFinalDebounceTimer = setTimeout(() => {
+              const textToProcess = fullFinal;
+              this.currentInterimText = '';
               this.stop();
-              this.processCommand(currentFinal.trim(), alternatives);
+              this.processCommand(textToProcess);
             }, debounceMs);
           }
         };
@@ -390,19 +393,36 @@
       try {
         clearTimeout(this.speechFinalDebounceTimer);
         this.currentInterimText = '';
+        this.sessionPrefixText = '';
+        this.lastSessionFinal = '';
         this.recognition.start();
       } catch (e) {
-        console.warn('Lỗi start recognition:', e);
+        if (e && e.name === 'InvalidStateError') {
+          try { this.recognition.abort(); } catch (err) { }
+          setTimeout(() => {
+            if (!this.isManualStop) {
+              try { this.recognition.start(); } catch (err) { }
+            }
+          }, 150);
+        } else {
+          console.warn('Lỗi start recognition:', e);
+        }
       }
     }
 
     stopWebSpeech() {
       if (!this.recognition) return;
+      const pendingText = (this.currentInterimText || '').trim();
       try {
         clearTimeout(this.speechFinalDebounceTimer);
         this.recognition.stop();
       } catch (e) {
         console.warn('Lỗi stop recognition:', e);
+      }
+      // If user clicked Stop right after speaking, process what was heard instead of discarding it
+      if (pendingText && !this.pendingExecutionCmd) {
+        this.currentInterimText = '';
+        this.processCommand(pendingText);
       }
     }
 
@@ -460,7 +480,7 @@
       if (this.mediaRecorder && this.mediaRecorder.state !== 'inactive') {
         try {
           this.mediaRecorder.stop();
-        } catch (e) {}
+        } catch (e) { }
       }
     }
 
@@ -528,12 +548,13 @@
       const cancelBtn = document.getElementById('btnCancelVoiceLive');
       const confirmBtn = document.getElementById('btnConfirmVoiceLive');
 
-      // Khi có giọng nói mới, hủy mọi lệnh đang đếm ngược chờ chốt
+      // Clear any pending command when new speech starts
       if (this.pendingExecutionTimer) {
         clearTimeout(this.pendingExecutionTimer);
         this.pendingExecutionTimer = null;
-        this.pendingExecutionCmd = null;
       }
+      this.pendingExecutionCmd = null;
+      this.pendingExecutionStudents = null;
       if (confirmBtn) confirmBtn.style.display = 'none';
 
       // Keep exact interim text without substituting words
@@ -593,11 +614,13 @@
       if (this.pendingExecutionTimer) {
         clearTimeout(this.pendingExecutionTimer);
         this.pendingExecutionTimer = null;
-        this.pendingExecutionCmd = null;
-        this.pendingExecutionStudents = null;
       }
-      this.stop();
+      this.pendingExecutionCmd = null;
+      this.pendingExecutionStudents = null;
       this.currentInterimText = '';
+      this.sessionPrefixText = '';
+      this.lastSessionFinal = '';
+      this.stop();
 
       const liveBar = document.getElementById('floatingVoiceLiveBar');
       const liveText = document.getElementById('floatingVoiceLiveText');
@@ -1055,8 +1078,8 @@
         if (typeof window.refreshData === 'function') window.refreshData();
 
         const feedbackReason = cmd.naturalReason ? ` vì ${cmd.naturalReason}` : '';
-        const feedback = cmd.isNegative 
-          ? `Đã nhắc nhở trừ ${cmd.points} sao của cả lớp${feedbackReason}!` 
+        const feedback = cmd.isNegative
+          ? `Đã nhắc nhở trừ ${cmd.points} sao của cả lớp${feedbackReason}!`
           : `Đã cộng ${cmd.points} sao cho cả lớp${feedbackReason}!`;
 
         setTimeout(() => {
@@ -1086,8 +1109,8 @@
 
         const groupName = (res && res.group && res.group.name) || `Tổ ${cmd.targetGroupId}`;
         const feedbackReason = cmd.naturalReason ? ` vì ${cmd.naturalReason}` : '';
-        const feedback = cmd.isNegative 
-          ? `Đã trừ ${cmd.points} sao của ${groupName}${feedbackReason}!` 
+        const feedback = cmd.isNegative
+          ? `Đã trừ ${cmd.points} sao của ${groupName}${feedbackReason}!`
           : `Đã cộng ${cmd.points} sao cho ${groupName}${feedbackReason}!`;
 
         setTimeout(() => {
@@ -1099,8 +1122,8 @@
       }
 
       // 2. Trường hợp áp dụng cho HỌC SINH (HỖ TRỢ 1 HOẶC NHIỀU BẠN CÙNG LÚC)
-      const targetStudents = (cmd.students && cmd.students.length > 0) 
-        ? cmd.students 
+      const targetStudents = (cmd.students && cmd.students.length > 0)
+        ? cmd.students
         : (cmd.student ? [cmd.student] : []);
 
       if (targetStudents.length === 0) {
@@ -1155,7 +1178,7 @@
 
       // Phản hồi giọng nói trợ lý AI sau khi hoàn tất hiệu ứng (trì hoãn tương ứng số lượng bé để nghe rõ chuông và giọng nói)
       const feedbackReason = cmd.naturalReason ? ` vì ${cmd.naturalReason}` : '';
-      const feedbackText = cmd.isNegative 
+      const feedbackText = cmd.isNegative
         ? `Đã trừ ${cmd.points} sao của ${targetStudents.length > 1 ? 'các bạn' : 'bạn'} ${namesText}${feedbackReason}!`
         : `Đã cộng ${cmd.points} sao cho ${targetStudents.length > 1 ? 'các bạn' : 'bạn'} ${namesText}${feedbackReason}!`;
 
@@ -1219,7 +1242,7 @@
       try {
         this.synth.cancel();
         const voices = (this.cachedVoices && this.cachedVoices.length) ? this.cachedVoices : (this.synth.getVoices() || []);
-        
+
         // Tìm giọng Tiếng Việt
         let viVoice = voices.find(v => {
           const l = (v.lang || '').toLowerCase();
@@ -1303,7 +1326,7 @@
         if (isListening) {
           liveBar.classList.add('active');
           if (liveText) {
-            const hint = isWhisper 
+            const hint = isWhisper
               ? `🟣 <strong>Whisper AI:</strong> Đang thu âm... <em>(Thả tay hoặc bấm dừng để nhận diện siêu tốc)</em>`
               : `🔴 <strong>Đang lắng nghe...</strong> <em>(Nói: "Trừ Gia Hưng 5 điểm" hoặc "Cộng Minh An 10 điểm")</em>`;
             liveText.innerHTML = hint;
@@ -1373,10 +1396,10 @@
       const hasTarget = parsedCmd && (parsedCmd.isClassWide || parsedCmd.targetGroupId || (parsedCmd.students && parsedCmd.students.length > 0) || parsedCmd.student);
 
       if (hasTarget) {
-        const actionBadge = parsedCmd.isNegative 
+        const actionBadge = parsedCmd.isNegative
           ? `<span style="background: #FEE2E2; color: #DC2626; padding: 2px 8px; border-radius: 8px; font-weight: 800;">[-] TRỪ ${parsedCmd.points} ⭐</span>`
           : `<span style="background: #DCFCE7; color: #16A34A; padding: 2px 8px; border-radius: 8px; font-weight: 800;">[+] CỘNG ${parsedCmd.points} ⭐</span>`;
-        
+
         let targetText = 'Cả Lớp';
         let prefix = '';
         if (parsedCmd.targetGroupId) {
@@ -1479,7 +1502,7 @@
             container.style.bottom = 'auto';
             container.style.right = 'auto';
           }
-        } catch (e) {}
+        } catch (e) { }
       }
 
       // Khôi phục chế độ thu nhỏ (compact)
