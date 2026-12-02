@@ -33,6 +33,15 @@
     return s;
   }
 
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
   // Keep raw transcript intact (trim punctuation and extra spaces only, never alter or inject words)
   function normalizeTranscript(rawTranscript) {
     if (!rawTranscript) return '';
@@ -570,19 +579,123 @@
         liveText.innerHTML = `🔴 <strong>Đang nghe:</strong> <em>"${displayText}..."</em>`;
         if (cancelBtn) cancelBtn.style.display = 'inline-flex';
 
-        // Tách từng từ ra thành thẻ có dấu ✖ để cô có thể xóa ngay từ bị AI nghe sai
-        if (chipsEl) {
-          const words = displayText.trim().split(/\s+/).filter(Boolean);
-          if (words.length > 0) {
-            chipsEl.style.display = 'flex';
-            chipsEl.innerHTML = words.map((w, idx) =>
-              `<span class="voice-word-chip" data-word-idx="${idx}" title="Bấm để xóa từ '${w}'">${w} <span class="chip-delete-x">✖</span></span>`
-            ).join('');
-          } else {
-            chipsEl.style.display = 'none';
-            chipsEl.innerHTML = '';
-          }
+        this.renderWordChips(displayText);
+      }
+    }
+
+    // Render interactive word chips: click word text to edit/replace, click ✖ to delete
+    renderWordChips(text) {
+      const chipsEl = document.getElementById('floatingVoiceChips');
+      if (!chipsEl) return;
+      const words = (text || '').trim().split(/\s+/).filter(Boolean);
+      if (words.length === 0) {
+        chipsEl.style.display = 'none';
+        chipsEl.innerHTML = '';
+        return;
+      }
+      chipsEl.style.display = 'flex';
+      chipsEl.innerHTML = words.map((w, idx) => {
+        const safe = escapeHtml(w);
+        return `<span class="voice-word-chip" data-word-idx="${idx}"><span class="chip-word-text" title="Bấm để sửa hoặc thay thế từ '${safe}'">${safe}</span><span class="chip-delete-x" title="Xóa từ '${safe}'">✖</span></span>`;
+      }).join('');
+    }
+
+    // Open inline editor to replace a misheard word at idx
+    openWordEditor(idx) {
+      if (!this.currentInterimText) return;
+      const words = this.currentInterimText.trim().split(/\s+/).filter(Boolean);
+      if (idx < 0 || idx >= words.length) return;
+
+      clearTimeout(this.speechFinalDebounceTimer);
+      const chipsEl = document.getElementById('floatingVoiceChips');
+      if (!chipsEl) return;
+
+      // Re-render chips cleanly then append the inline editor
+      this.renderWordChips(this.currentInterimText);
+      const targetChip = chipsEl.querySelector(`.voice-word-chip[data-word-idx="${idx}"]`);
+      if (targetChip) targetChip.classList.add('editing');
+
+      const currentWord = words[idx];
+      const editor = document.createElement('div');
+      editor.className = 'voice-word-editor';
+      editor.innerHTML = `
+        <input type="text" class="voice-word-edit-input" value="${escapeHtml(currentWord)}" placeholder="Nhập từ đúng..." aria-label="Sửa từ">
+        <button type="button" class="voice-word-apply-btn" title="Áp dụng từ mới">✔ Đổi</button>
+        <button type="button" class="voice-quick-pick-btn" data-val="Cộng">Cộng</button>
+        <button type="button" class="voice-quick-pick-btn" data-val="Trừ">Trừ</button>
+        <button type="button" class="voice-quick-pick-btn" data-val="5">5</button>
+        <button type="button" class="voice-quick-pick-btn" data-val="10">10</button>
+        <button type="button" class="voice-word-cancel-edit-btn" title="Đóng">✖</button>
+      `;
+      chipsEl.appendChild(editor);
+
+      const input = editor.querySelector('.voice-word-edit-input');
+      const applyBtn = editor.querySelector('.voice-word-apply-btn');
+      const closeBtn = editor.querySelector('.voice-word-cancel-edit-btn');
+
+      const commitEdit = () => {
+        this.replaceWordAt(idx, input.value);
+      };
+
+      applyBtn.addEventListener('click', (e) => { e.stopPropagation(); commitEdit(); });
+      closeBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.renderWordChips(this.currentInterimText);
+      });
+      editor.querySelectorAll('.voice-quick-pick-btn').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.replaceWordAt(idx, btn.dataset.val);
+        });
+      });
+      input.addEventListener('keydown', (e) => {
+        e.stopPropagation();
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          commitEdit();
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          this.renderWordChips(this.currentInterimText);
         }
+      });
+      setTimeout(() => {
+        input.focus();
+        input.select();
+      }, 20);
+    }
+
+    // Replace word at idx with newWord and re-evaluate command
+    replaceWordAt(idx, newWord) {
+      if (!this.currentInterimText) return;
+      const words = this.currentInterimText.trim().split(/\s+/).filter(Boolean);
+      if (idx < 0 || idx >= words.length) return;
+
+      const oldWord = words[idx];
+      const replacement = (newWord || '').trim();
+      if (!replacement) {
+        this.deleteWordAt(idx);
+        return;
+      }
+
+      words.splice(idx, 1, ...replacement.split(/\s+/).filter(Boolean));
+      this.currentInterimText = words.join(' ');
+      if (this.isListening) {
+        this.sessionPrefixText = this.currentInterimText;
+        this.lastSessionFinal = '';
+      }
+      this.showStatusToast(`Đã đổi "${oldWord}" ➔ "${replacement}"`, '✏️');
+
+      if (this.isListening) {
+        this.updateInterimDisplay(this.currentInterimText);
+        clearTimeout(this.speechFinalDebounceTimer);
+        this.speechFinalDebounceTimer = setTimeout(() => {
+          const textToProcess = this.currentInterimText;
+          this.currentInterimText = '';
+          this.stop();
+          this.processCommand(textToProcess);
+        }, 1400);
+      } else {
+        this.processCommand(this.currentInterimText);
       }
     }
 
@@ -594,14 +707,25 @@
         const deletedWord = words[idx];
         words.splice(idx, 1);
         this.currentInterimText = words.join(' ');
+        if (this.isListening) {
+          this.sessionPrefixText = this.currentInterimText;
+          this.lastSessionFinal = '';
+        }
         this.showStatusToast(`Đã xóa từ: "${deletedWord}"`, '🗑️');
 
         if (words.length > 0) {
-          this.updateInterimDisplay(this.currentInterimText);
-          clearTimeout(this.speechFinalDebounceTimer);
-          this.speechFinalDebounceTimer = setTimeout(() => {
+          if (this.isListening) {
+            this.updateInterimDisplay(this.currentInterimText);
+            clearTimeout(this.speechFinalDebounceTimer);
+            this.speechFinalDebounceTimer = setTimeout(() => {
+              const textToProcess = this.currentInterimText;
+              this.currentInterimText = '';
+              this.stop();
+              this.processCommand(textToProcess);
+            }, 1400);
+          } else {
             this.processCommand(this.currentInterimText);
-          }, 1400);
+          }
         } else {
           this.cancelCommand('Đã xóa hết câu lệnh.');
         }
@@ -1363,13 +1487,15 @@
       const cancelBtn = document.getElementById('btnCancelVoiceLive');
       const confirmBtn = document.getElementById('btnConfirmVoiceLive');
 
-      if (chipsEl) {
+      // Keep currentInterimText synced with the transcript being displayed so chips stay editable
+      const cleanRaw = (rawText || '').trim();
+      if (isPending || (parsedCmd && parsedCmd.actionUnknown) || !(parsedCmd && (parsedCmd.isClassWide || parsedCmd.targetGroupId || (parsedCmd.students && parsedCmd.students.length > 0) || parsedCmd.student))) {
+        this.currentInterimText = cleanRaw;
+        this.renderWordChips(cleanRaw);
+      } else if (chipsEl) {
         chipsEl.style.display = 'none';
         chipsEl.innerHTML = '';
       }
-
-      // Keep exact raw text without substituting words
-      const cleanRaw = (rawText || '').trim();
 
       // 1. Trường hợp không rõ Cộng hay Trừ
       if (parsedCmd && parsedCmd.actionUnknown) {
@@ -1385,10 +1511,9 @@
         }
         if (liveBar && liveText) {
           liveBar.classList.add('active');
-          liveText.innerHTML = `⚠️ Nghe được: <em>"${cleanRaw}"</em> (Chưa rõ lệnh Cộng hay Trừ)`;
-          setTimeout(() => {
-            if (liveBar) liveBar.classList.remove('active');
-          }, 3500);
+          liveText.innerHTML = `⚠️ Nghe được: <em>"${cleanRaw}"</em> (Chưa rõ lệnh Cộng hay Trừ — bấm vào từ sai bên dưới để sửa)`;
+          if (cancelBtn) cancelBtn.style.display = 'inline-flex';
+          if (confirmBtn) confirmBtn.style.display = 'none';
         }
         return;
       }
@@ -1443,10 +1568,9 @@
         if (transcriptEl) transcriptEl.innerHTML = `💬 <em>"${cleanRaw}"</em>`;
         if (liveBar && liveText) {
           liveBar.classList.add('active');
-          liveText.innerHTML = `💬 <em>"${cleanRaw}"</em> (Chưa rõ tên bé)`;
-          setTimeout(() => {
-            if (liveBar) liveBar.classList.remove('active');
-          }, 2500);
+          liveText.innerHTML = `💬 <em>"${cleanRaw}"</em> (Chưa rõ tên bé — bấm vào từ bên dưới để sửa hoặc ✖ để xóa)`;
+          if (cancelBtn) cancelBtn.style.display = 'inline-flex';
+          if (confirmBtn) confirmBtn.style.display = 'none';
         }
       }
     }
@@ -1641,14 +1765,25 @@
       });
     }
 
-    // Bấm vào dấu ✖ trên từng từ để xóa từ nhận diện sai
+    // Click word text to edit/replace, or click ✖ to delete
     const floatingVoiceChips = document.getElementById('floatingVoiceChips');
     if (floatingVoiceChips) {
       floatingVoiceChips.addEventListener('click', (e) => {
-        const chip = e.target.closest('.voice-word-chip');
-        if (chip && chip.dataset.wordIdx !== undefined && window.VoiceAssistant) {
-          const idx = parseInt(chip.dataset.wordIdx, 10);
-          window.VoiceAssistant.deleteWordAt(idx);
+        if (!window.VoiceAssistant) return;
+        const deleteBtn = e.target.closest('.chip-delete-x');
+        if (deleteBtn) {
+          const chip = deleteBtn.closest('.voice-word-chip');
+          if (chip && chip.dataset.wordIdx !== undefined) {
+            window.VoiceAssistant.deleteWordAt(parseInt(chip.dataset.wordIdx, 10));
+          }
+          return;
+        }
+        const wordText = e.target.closest('.chip-word-text');
+        if (wordText) {
+          const chip = wordText.closest('.voice-word-chip');
+          if (chip && chip.dataset.wordIdx !== undefined) {
+            window.VoiceAssistant.openWordEditor(parseInt(chip.dataset.wordIdx, 10));
+          }
         }
       });
     }

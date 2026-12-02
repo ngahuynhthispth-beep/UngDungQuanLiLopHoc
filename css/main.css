@@ -2638,31 +2638,107 @@ body {
 .voice-word-chip {
   background: rgba(255, 255, 255, 0.16);
   border: 1px solid rgba(255, 255, 255, 0.3);
-  padding: 2px 8px;
+  padding: 2px 6px 2px 9px;
   border-radius: 12px;
   font-size: 12px;
   font-weight: 700;
   color: #F8FAFC;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  cursor: pointer;
+  gap: 5px;
   transition: all 0.15s ease;
   user-select: none;
 }
 
-.voice-word-chip:hover {
-  background: #EF4444 !important;
-  border-color: #FECACA !important;
-  color: #FFFFFF !important;
-  transform: translateY(-1px);
+.voice-word-chip.editing {
+  background: #2563EB;
+  border-color: #93C5FD;
+}
+
+.voice-word-chip .chip-word-text {
+  cursor: pointer;
+  padding: 1px 2px;
+  border-radius: 6px;
+}
+
+.voice-word-chip .chip-word-text:hover {
+  background: rgba(59, 130, 246, 0.55);
+  color: #FFFFFF;
 }
 
 .voice-word-chip .chip-delete-x {
   font-size: 11px;
   font-weight: 900;
   color: #FECACA;
-  margin-left: 3px;
+  cursor: pointer;
+  padding: 1px 4px;
+  border-radius: 8px;
+}
+
+.voice-word-chip .chip-delete-x:hover {
+  background: #EF4444;
+  color: #FFFFFF;
+}
+
+.voice-word-editor {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  width: 100%;
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.15);
+}
+
+.voice-word-edit-input {
+  background: #0F172A;
+  color: #FFFFFF;
+  border: 1.5px solid #60A5FA;
+  border-radius: 10px;
+  padding: 4px 8px;
+  font-size: 12.5px;
+  font-weight: 700;
+  width: 120px;
+  outline: none;
+}
+
+.voice-word-apply-btn {
+  background: #10B981;
+  color: #FFFFFF;
+  border: none;
+  border-radius: 10px;
+  padding: 4px 9px;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.voice-quick-pick-btn {
+  background: rgba(255, 255, 255, 0.18);
+  color: #FDE68A;
+  border: 1px solid rgba(253, 230, 138, 0.4);
+  border-radius: 10px;
+  padding: 3px 8px;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.voice-quick-pick-btn:hover {
+  background: #F59E0B;
+  color: #0F172A;
+}
+
+.voice-word-cancel-edit-btn {
+  background: rgba(239, 68, 68, 0.25);
+  color: #FECACA;
+  border: none;
+  border-radius: 10px;
+  padding: 4px 7px;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
 }
 
 .floating-voice-live-actions {
