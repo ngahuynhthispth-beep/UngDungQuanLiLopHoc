@@ -252,7 +252,7 @@
       }
     }
 
-    // Nạp nước cho 1 học sinh
+    // Nạp nước cho 1 học sinh (cho phép nạp nhiều lần trong ngày để bù các ngày trước nếu quên, tối đa 5/5 nấc)
     logWater(studentId) {
       const data = this.getWaterData();
       const student = (data.students || []).find(s => s.id === studentId);
@@ -261,16 +261,16 @@
       const todayStr = getTodayDateStr();
       const records = data.waterStation.records || {};
       const record = records[studentId] || { days: [], count: 0 };
+      if (!Array.isArray(record.days)) record.days = [];
 
-      if (record.days.includes(todayStr)) {
-        // Đã nạp hôm nay rồi
+      if ((record.count || record.days.length) >= 5) {
         if (typeof window.showSyncToast === 'function') {
-          window.showSyncToast(`Bé <strong>${student.name}</strong> hôm nay đã uống đủ nước rồi nhé!`, '💧');
+          window.showSyncToast(`Bé <strong>${student.name}</strong> đã đầy bình 5/5 nấc nước tuần này rồi nhé!`, '💧');
         }
         return;
       }
 
-      // Thêm ngày hôm nay vào danh sách ngày đã uống
+      // Thêm 1 lượt nạp nước (cho phép nạp bù nhiều lần nếu hôm trước quên tích)
       record.days.push(todayStr);
       record.count = Math.min(5, record.days.length);
       record.updatedAt = Date.now();
@@ -278,18 +278,10 @@
       data.waterStation.records = records;
 
       this.saveWaterData(data);
-
-      // Phát âm thanh rót nước
-      this.playWaterSound();
-
-      // Lưu dữ liệu vào storage
-      this.saveWaterData(data);
-
-      // Phát âm thanh rót nước
       this.playWaterSound();
 
       if (typeof window.showSyncToast === 'function') {
-        window.showSyncToast(`Đã nạp nước hôm nay cho bé <strong>${student.name}</strong> (Nấc ${record.count}/5)!`, '💧');
+        window.showSyncToast(`Đã nạp nước cho bé <strong>${student.name}</strong> (Nấc ${record.count}/5)!`, '💧');
       }
 
       // Nếu đạt 5/5 ngày: Vinh danh Hiệp Sĩ Nước Sạch và chuẩn bị nhận quà
@@ -312,7 +304,8 @@
       const todayStr = getTodayDateStr();
       const records = data.waterStation.records || {};
       const record = records[studentId] || { days: [], count: 0 };
-      if (!record.days.includes(todayStr)) {
+      if (!Array.isArray(record.days)) record.days = [];
+      if ((record.count || record.days.length) < 5) {
         record.days.push(todayStr);
         record.count = Math.min(5, record.days.length);
         record.updatedAt = Date.now();
@@ -322,22 +315,21 @@
       }
     }
 
-    // Hoàn tác nạp nước nếu cô bấm nhầm
+    // Hoàn tác 1 lượt nạp nước gần nhất nếu cô bấm nhầm
     unlogWater(studentId) {
       const data = this.getWaterData();
       const student = (data.students || []).find(s => s.id === studentId);
       if (!student) return;
 
-      const todayStr = getTodayDateStr();
       const records = data.waterStation.records || {};
       const record = records[studentId];
-      if (!record || !record.days.includes(todayStr)) return;
+      if (!record || !Array.isArray(record.days) || record.days.length === 0) return;
 
-      if (!window.confirm(`Bạn có chắc muốn hoàn tác lượt nạp nước hôm nay của bé "${student.name}" không?`)) {
+      if (!window.confirm(`Bạn có chắc muốn hoàn tác 1 lượt nạp nước gần nhất của bé "${student.name}" không?`)) {
         return;
       }
 
-      record.days = record.days.filter(d => d !== todayStr);
+      record.days.pop();
       record.count = Math.max(0, record.days.length);
       record.updatedAt = Date.now();
       records[studentId] = record;
@@ -346,7 +338,7 @@
       this.saveWaterData(data);
 
       if (typeof window.showSyncToast === 'function') {
-        window.showSyncToast(`Đã hoàn tác lượt nạp nước của bé <strong>${student.name}</strong>.`, '↩️');
+        window.showSyncToast(`Đã hoàn tác 1 lượt nạp nước của bé <strong>${student.name}</strong> (Nấc ${record.count}/5).`, '↩️');
       }
 
       this.render();
@@ -798,22 +790,24 @@
                 </div>
               </div>
 
-              <!-- Nút Nạp Nước Hôm Nay -->
+              <!-- Nút Nạp Nước (cho phép tích nhiều lần đến 5/5) -->
               <div class="water-row-actions">
-                ${isDoneToday ? `
-                  <div style="display: flex; align-items: center; gap: 4px;">
-                    <button type="button" class="btn-log-water-row done-today" onclick="window.WaterStation.unlogWater('${student.id}')" title="Hôm nay bé đã nạp nước. Bấm nút hoàn tác nhỏ bên cạnh nếu lỡ bấm nhầm.">
-                      ✅ Đã nạp
+                <div style="display: flex; align-items: center; gap: 4px;">
+                  ${isFull ? `
+                    <button type="button" class="btn-log-water-row done-today" onclick="window.WaterStation.unlogWater('${student.id}')" title="Bình đã đầy 5/5 nấc. Bấm để hoàn tác 1 lượt nếu cần.">
+                      ✅ Đầy 5/5
                     </button>
-                    <button type="button" class="btn-water-undo-tiny" onclick="window.WaterStation.unlogWater('${student.id}')" title="Hoàn tác lượt nạp hôm nay">
+                  ` : `
+                    <button type="button" class="btn-log-water-row" onclick="window.WaterStation.logWater('${student.id}')" title="Bấm để nạp thêm 1 nấc nước cho bé (có thể bấm nhiều lần để bù ngày quên)">
+                      ${isDoneToday ? '💧 Nạp Thêm' : '💧 Nạp Nước'}
+                    </button>
+                  `}
+                  ${count > 0 ? `
+                    <button type="button" class="btn-water-undo-tiny" onclick="window.WaterStation.unlogWater('${student.id}')" title="Hoàn tác 1 lượt nạp gần nhất">
                       ↩
                     </button>
-                  </div>
-                ` : `
-                  <button type="button" class="btn-log-water-row" onclick="window.WaterStation.logWater('${student.id}')" title="Bấm nạp nước hôm nay cho bé">
-                    💧 Nạp Nước
-                  </button>
-                `}
+                  ` : ''}
+                </div>
               </div>
             </div>
           `;
@@ -879,16 +873,23 @@
                 ${isFull ? '👑 5/5 ĐẦY BÌNH!' : `Đã uống: ${count}/5 ngày`}
               </div>
 
-              <!-- Nút Nạp Nước Hôm Nay -->
-              ${isDoneToday ? `
-                <button type="button" class="btn-log-water done-today" onclick="window.WaterStation.unlogWater('${student.id}')" title="Hôm nay bé đã nạp nước. Bấm vào đây nếu muốn hoàn tác.">
-                  ✅ Đã nạp hôm nay
-                </button>
-              ` : `
-                <button type="button" class="btn-log-water" onclick="window.WaterStation.logWater('${student.id}')" title="Bấm để nạp nước hôm nay cho bé">
-                  💧 Nạp Nước
-                </button>
-              `}
+              <!-- Nút Nạp Nước (cho phép tích nhiều lần đến 5/5) -->
+              <div style="display: flex; align-items: center; gap: 4px; width: 100%;">
+                ${isFull ? `
+                  <button type="button" class="btn-log-water done-today" onclick="window.WaterStation.unlogWater('${student.id}')" title="Bình đã đầy 5/5 nấc. Bấm để hoàn tác 1 lượt nếu cần.">
+                    ✅ Đầy 5/5
+                  </button>
+                ` : `
+                  <button type="button" class="btn-log-water" onclick="window.WaterStation.logWater('${student.id}')" title="Bấm để nạp thêm 1 nấc nước cho bé (có thể bấm nhiều lần để bù ngày quên)">
+                    ${isDoneToday ? '💧 Nạp Thêm' : '💧 Nạp Nước'}
+                  </button>
+                `}
+                ${count > 0 ? `
+                  <button type="button" class="btn-water-undo-tiny" style="flex-shrink: 0;" onclick="window.WaterStation.unlogWater('${student.id}')" title="Hoàn tác 1 lượt nạp gần nhất">
+                    ↩
+                  </button>
+                ` : ''}
+              </div>
             </div>
           `;
         }).join('');
