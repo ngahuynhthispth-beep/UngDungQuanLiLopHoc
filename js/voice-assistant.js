@@ -268,18 +268,18 @@
         };
 
         this.recognition.onend = () => {
-          if (this.isListening && !this.isManualStop) {
-            if (this.lastSessionFinal) {
-              this.sessionPrefixText = [this.sessionPrefixText, this.lastSessionFinal].filter(Boolean).join(' ').trim();
-              this.lastSessionFinal = '';
-            }
-            try {
-              this.recognition.start();
-              return;
-            } catch (err) { }
-          }
+          const wasListening = this.isListening;
+          const wasManualStop = this.isManualStop;
+          clearTimeout(this.speechFinalDebounceTimer);
           this.isListening = false;
           this.updateUiState(false, 'webspeech');
+
+          // Never auto-restart the mic after speech ends; process what was heard and keep mic off
+          const pendingText = (this.currentInterimText || '').trim();
+          if (wasListening && !wasManualStop && pendingText && !this.pendingExecutionCmd) {
+            this.currentInterimText = '';
+            this.processCommand(pendingText);
+          }
         };
 
         this.recognition.onerror = (event) => {
@@ -614,7 +614,7 @@
       chipsEl.style.display = 'flex';
       chipsEl.innerHTML = words.map((w, idx) => {
         const safe = escapeHtml(w);
-        return `<span class="voice-word-chip" data-word-idx="${idx}"><span class="chip-word-text" title="Bấm để sửa hoặc thay thế từ '${safe}'">${safe}</span><span class="chip-delete-x" title="Xóa từ '${safe}'">✖</span></span>`;
+        return `<span class="voice-word-chip" data-word-idx="${idx}"><span class="chip-word-text" title="Bấm để sửa hoặc thay thế từ '${safe}'">${safe}</span><span class="chip-delete-x" role="button" aria-label="Xóa từ ${safe}" title="Xóa từ '${safe}'">&times;</span></span>`;
       }).join('');
     }
 

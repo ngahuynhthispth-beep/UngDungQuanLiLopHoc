@@ -2648,14 +2648,14 @@ body.modal-open-hide-mic .floating-voice-container {
 .voice-word-chip {
   background: rgba(255, 255, 255, 0.16);
   border: 1px solid rgba(255, 255, 255, 0.3);
-  padding: 2px 6px 2px 9px;
-  border-radius: 12px;
-  font-size: 12px;
+  padding: 4px 6px 4px 10px;
+  border-radius: 14px;
+  font-size: 13px;
   font-weight: 700;
   color: #F8FAFC;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   transition: all 0.15s ease;
   user-select: none;
 }
@@ -2667,7 +2667,7 @@ body.modal-open-hide-mic .floating-voice-container {
 
 .voice-word-chip .chip-word-text {
   cursor: pointer;
-  padding: 1px 2px;
+  padding: 2px 3px;
   border-radius: 6px;
 }
 
@@ -2677,17 +2677,25 @@ body.modal-open-hide-mic .floating-voice-container {
 }
 
 .voice-word-chip .chip-delete-x {
-  font-size: 11px;
+  width: 22px;
+  height: 22px;
+  font-size: 15px;
+  line-height: 1;
   font-weight: 900;
-  color: #FECACA;
+  background: rgba(239, 68, 68, 0.85);
+  color: #FFFFFF;
   cursor: pointer;
-  padding: 1px 4px;
-  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  flex-shrink: 0;
 }
 
-.voice-word-chip .chip-delete-x:hover {
-  background: #EF4444;
-  color: #FFFFFF;
+.voice-word-chip .chip-delete-x:hover,
+.voice-word-chip .chip-delete-x:active {
+  background: #DC2626;
+  transform: scale(1.08);
 }
 
 .voice-word-editor {
