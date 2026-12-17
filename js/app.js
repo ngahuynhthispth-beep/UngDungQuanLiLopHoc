@@ -2671,16 +2671,16 @@ document.addEventListener('DOMContentLoaded', () => {
         if (student) {
           student.group = newGroup;
         }
-        StorageManager.updateStudentGroup(studentId, newGroup);
+        state.data.lastUpdated = Date.now();
+        try {
+          localStorage.setItem(StorageManager.getStorageKey(), JSON.stringify(state.data));
+        } catch (err) {}
         if (window.__INITIAL_DATA__ && window.__INITIAL_DATA__.students) {
           const initS = window.__INITIAL_DATA__.students.find(s => s.id === studentId);
           if (initS) initS.group = newGroup;
         }
-        if (window.FirebaseSync && window.FirebaseSync.isInitialized) {
-          if (typeof window.FirebaseSync.updateStudentGroup === 'function') {
-            await window.FirebaseSync.updateStudentGroup(studentId, newGroup);
-          }
-          await window.FirebaseSync.setClassData(state.data);
+        if (window.FirebaseSync && window.FirebaseSync.isInitialized && typeof window.FirebaseSync.updateStudentGroup === 'function') {
+          await window.FirebaseSync.updateStudentGroup(studentId, newGroup);
         }
         refreshData(state.data);
         showSyncToast(`🪑 Đã chuyển bé <strong>${student ? student.name : ''}</strong> sang Tổ ${newGroup}! Đã đồng bộ lên Đám Mây.`, '✅');
@@ -4527,13 +4527,22 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  // Toast thông báo tức thì khi phụ huynh nộp bài tập về nhà
+  // Toast thông báo tức thì (chống trùng lặp và giới hạn tối đa 2 thông báo cùng lúc)
   function showSyncToast(htmlMessage, icon = '🎉') {
     const container = document.getElementById('liveSyncToastContainer');
     if (!container) return;
 
+    const lastToast = container.lastElementChild;
+    if (lastToast && lastToast.dataset.msgKey === htmlMessage) {
+      return;
+    }
+    while (container.children.length >= 2) {
+      container.firstElementChild.remove();
+    }
+
     const toast = document.createElement('div');
     toast.className = 'live-sync-toast';
+    toast.dataset.msgKey = htmlMessage;
     toast.innerHTML = `
       <span style="font-size: 26px;">${icon}</span>
       <div>${htmlMessage}</div>
@@ -4684,6 +4693,9 @@ document.addEventListener('DOMContentLoaded', () => {
         // Lắng nghe thay đổi trực tiếp từ Firebase (phụ huynh nộp bài tập từ nhà)
         window.FirebaseSync.onClassDataChange((fbData) => {
           if (fbData && fbData.students) {
+            if (fbData.lastUpdated && state.data && state.data.lastUpdated && fbData.lastUpdated < state.data.lastUpdated) {
+              return;
+            }
             // Không nhận dữ liệu nếu Firebase chứa danh sách mẫu 16 học sinh cũ
             if (fbData.students.length <= 16 && fbData.students.some(s => s.name === 'Đỗ Đức Anh')) {
               console.warn('Firebase chứa dữ liệu mẫu 16 học sinh, đồng bộ dữ liệu thật lên Cloud...');

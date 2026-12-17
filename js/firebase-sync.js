@@ -230,21 +230,22 @@
       }
     },
 
-    // Cập nhật tổ cho học sinh trực tiếp lên Firebase (Lưu tức thì và thông báo realtime cho mọi thiết bị)
+    // Cập nhật tổ cho học sinh trực tiếp lên Firebase (atomic update chỉ nhánh group, không ghi đè cả 35 em)
     async updateStudentGroup(studentId, newGroupId) {
       if (!this.isInitialized || !this.db) return false;
       const newG = parseInt(newGroupId, 10) || 1;
       try {
         const ref = this.getClassRef();
-        const snap = await ref.once('value');
-        let classData = snap.val();
-        if (classData && classData.students) {
-          const student = classData.students.find(s => s.id === studentId);
-          if (student) {
-            student.group = newG;
-            classData.lastUpdated = Date.now();
-            await ref.set(classData);
-            console.log(`☁️ Firebase: Đã lưu chuyển tổ bé ${student.name} sang Tổ ${newG}`);
+        const snap = await ref.child('students').once('value');
+        const students = snap.val();
+        if (Array.isArray(students)) {
+          const idx = students.findIndex(s => s && s.id === studentId);
+          if (idx !== -1) {
+            const updates = {};
+            updates[`students/${idx}/group`] = newG;
+            updates['lastUpdated'] = Date.now();
+            await ref.update(updates);
+            console.log(`☁️ Firebase: Đã lưu chuyển tổ bé ${students[idx].name} sang Tổ ${newG}`);
             return true;
           }
         }

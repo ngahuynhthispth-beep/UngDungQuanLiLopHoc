@@ -118,6 +118,7 @@
       this.currentInterimText = '';
       this.sessionPrefixText = '';
       this.lastSessionFinal = '';
+      this._lastChipActionTime = 0;
       this.isManualStop = false;
       this.pendingExecutionCmd = null;
       this.pendingExecutionStudents = null;
@@ -301,15 +302,20 @@
         };
 
         this.recognition.onresult = (event) => {
+          if (this.isManualStop || this.pendingExecutionCmd) return;
+
           let sessionFinal = '';
           let sessionInterim = '';
+          let prevSegment = '';
 
-          // Accumulate all finalized and interim segments of this session so long sentences never lose their beginning
+          // Accumulate all finalized and interim segments of this session, deduplicating overlapping mobile/desktop repeats
           for (let i = 0; i < event.results.length; i++) {
             const res = event.results[i];
             const t = (res[0] && res[0].transcript) ? res[0].transcript.trim() : '';
             if (!t) continue;
             if (res.isFinal) {
+              if (t.toLowerCase() === prevSegment.toLowerCase()) continue;
+              prevSegment = t;
               sessionFinal += (sessionFinal ? ' ' : '') + t;
             } else {
               sessionInterim += (sessionInterim ? ' ' : '') + t;
@@ -317,7 +323,16 @@
           }
 
           this.lastSessionFinal = sessionFinal;
-          const fullFinal = [this.sessionPrefixText, sessionFinal].filter(Boolean).join(' ').trim();
+          let fullFinal = sessionFinal;
+          if (this.sessionPrefixText) {
+            if (!sessionFinal) {
+              fullFinal = this.sessionPrefixText;
+            } else if (sessionFinal.toLowerCase().startsWith(this.sessionPrefixText.toLowerCase())) {
+              fullFinal = sessionFinal;
+            } else {
+              fullFinal = `${this.sessionPrefixText} ${sessionFinal}`.trim();
+            }
+          }
           const fullLive = [fullFinal, sessionInterim].filter(Boolean).join(' ').trim();
 
           if (fullLive) {
@@ -365,9 +380,18 @@
     toggleListening() {
       this.unlockAudio();
       if (this.isListening) {
-        this.stop();
+        this.stopAndProcess();
       } else {
         this.start();
+      }
+    }
+
+    stopAndProcess() {
+      const pendingText = (this.currentInterimText || '').trim();
+      this.currentInterimText = '';
+      this.stop();
+      if (pendingText && !this.pendingExecutionCmd) {
+        this.processCommand(pendingText);
       }
     }
 
@@ -421,17 +445,11 @@
 
     stopWebSpeech() {
       if (!this.recognition) return;
-      const pendingText = (this.currentInterimText || '').trim();
       try {
         clearTimeout(this.speechFinalDebounceTimer);
         this.recognition.stop();
       } catch (e) {
         console.warn('Lỗi stop recognition:', e);
-      }
-      // If user clicked Stop right after speaking, process what was heard instead of discarding it
-      if (pendingText && !this.pendingExecutionCmd) {
-        this.currentInterimText = '';
-        this.processCommand(pendingText);
       }
     }
 
@@ -602,10 +620,16 @@
 
     // Open inline editor to replace a misheard word at idx
     openWordEditor(idx) {
+      const now = Date.now();
+      if (now - this._lastChipActionTime < 280) return;
+      this._lastChipActionTime = now;
+
       if (!this.currentInterimText) return;
       const words = this.currentInterimText.trim().split(/\s+/).filter(Boolean);
       if (idx < 0 || idx >= words.length) return;
 
+      // Pause mic while editing so incoming speech results never overwrite manual edits
+      if (this.isListening) this.stop();
       clearTimeout(this.speechFinalDebounceTimer);
       const chipsEl = document.getElementById('floatingVoiceChips');
       if (!chipsEl) return;
@@ -670,62 +694,38 @@
       const words = this.currentInterimText.trim().split(/\s+/).filter(Boolean);
       if (idx < 0 || idx >= words.length) return;
 
+      if (this.isListening) this.stop();
       const oldWord = words[idx];
       const replacement = (newWord || '').trim();
       if (!replacement) {
+        this._lastChipActionTime = 0;
         this.deleteWordAt(idx);
         return;
       }
 
       words.splice(idx, 1, ...replacement.split(/\s+/).filter(Boolean));
       this.currentInterimText = words.join(' ');
-      if (this.isListening) {
-        this.sessionPrefixText = this.currentInterimText;
-        this.lastSessionFinal = '';
-      }
       this.showStatusToast(`Đã đổi "${oldWord}" ➔ "${replacement}"`, '✏️');
-
-      if (this.isListening) {
-        this.updateInterimDisplay(this.currentInterimText);
-        clearTimeout(this.speechFinalDebounceTimer);
-        this.speechFinalDebounceTimer = setTimeout(() => {
-          const textToProcess = this.currentInterimText;
-          this.currentInterimText = '';
-          this.stop();
-          this.processCommand(textToProcess);
-        }, 1400);
-      } else {
-        this.processCommand(this.currentInterimText);
-      }
+      this.processCommand(this.currentInterimText);
     }
 
     // Xóa 1 từ cụ thể tại vị trí idx khi cô bấm vào dấu ✖ của từ đó
     deleteWordAt(idx) {
+      const now = Date.now();
+      if (now - this._lastChipActionTime < 280) return;
+      this._lastChipActionTime = now;
+
       if (!this.currentInterimText) return;
       const words = this.currentInterimText.trim().split(/\s+/).filter(Boolean);
       if (idx >= 0 && idx < words.length) {
+        if (this.isListening) this.stop();
         const deletedWord = words[idx];
         words.splice(idx, 1);
         this.currentInterimText = words.join(' ');
-        if (this.isListening) {
-          this.sessionPrefixText = this.currentInterimText;
-          this.lastSessionFinal = '';
-        }
         this.showStatusToast(`Đã xóa từ: "${deletedWord}"`, '🗑️');
 
         if (words.length > 0) {
-          if (this.isListening) {
-            this.updateInterimDisplay(this.currentInterimText);
-            clearTimeout(this.speechFinalDebounceTimer);
-            this.speechFinalDebounceTimer = setTimeout(() => {
-              const textToProcess = this.currentInterimText;
-              this.currentInterimText = '';
-              this.stop();
-              this.processCommand(textToProcess);
-            }, 1400);
-          } else {
-            this.processCommand(this.currentInterimText);
-          }
+          this.processCommand(this.currentInterimText);
         } else {
           this.cancelCommand('Đã xóa hết câu lệnh.');
         }
@@ -1123,14 +1123,8 @@
       // 0. Trường hợp KHÔNG XÁC ĐỊNH ĐƯỢC HÀNH ĐỘNG CỘNG HAY TRỪ
       if (cmd.actionUnknown) {
         this.updateTranscriptDisplay(cmd.raw, cmd, false);
-        if (window.soundFx && typeof window.soundFx.playPenalty === 'function') {
-          window.soundFx.playPenalty();
-        }
-        const msg = `Chưa rõ cô muốn CỘNG hay TRỪ điểm. Cô hãy đọc rõ: "Cộng [Tên]..." hoặc "Trừ [Tên]...". (Máy nghe được: "${cmd.raw}")`;
+        const msg = `Chưa rõ CỘNG hay TRỪ. Cô bấm vào từ sai trên thanh đen để đổi thành Cộng/Trừ nhé!`;
         this.showStatusToast(msg, '❓');
-        setTimeout(() => {
-          this.speakFeedback('Chưa rõ cộng hay trừ. Cô vui lòng đọc lại kèm từ Cộng hoặc Trừ nhé.');
-        }, 400);
         return;
       }
 
@@ -1138,14 +1132,8 @@
       const hasTarget = cmd.isClassWide || cmd.targetGroupId || (cmd.students && cmd.students.length > 0) || cmd.student;
       if (!hasTarget) {
         this.updateTranscriptDisplay(cmd.raw, cmd, false);
-        if (window.soundFx && typeof window.soundFx.playPenalty === 'function') {
-          window.soundFx.playPenalty();
-        }
-        const msg = `Không tìm thấy học sinh trong câu nói: "${cmd.raw}". Cô hãy đọc rõ theo cú pháp: "Cộng [Tên] [Số điểm]".`;
+        const msg = `Không tìm thấy học sinh trong câu "${cmd.raw}". Cô bấm vào từ sai trên thanh đen để sửa hoặc bấm ✖ Hủy nhé.`;
         this.showStatusToast(msg, '❓');
-        setTimeout(() => {
-          this.speakFeedback('Không tìm thấy học sinh. Cô vui lòng đọc lại nhé.');
-        }, 400);
         return;
       }
 
