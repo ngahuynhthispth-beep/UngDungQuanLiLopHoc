@@ -1583,26 +1583,28 @@ document.addEventListener('DOMContentLoaded', () => {
       }
 
       const student = (state.data.students || []).find(s => s.id === studentId);
+      const nowTs = Date.now();
       if (student) {
         student.name = newName;
         student.group = newGroup;
+        student.groupUpdatedAt = nowTs;
       }
 
-      StorageManager.updateStudentName(studentId, newName);
-      StorageManager.updateStudentGroup(studentId, newGroup);
+      state.data.lastUpdated = nowTs;
+      try {
+        localStorage.setItem(StorageManager.getStorageKey(), JSON.stringify(state.data));
+      } catch (err) {}
 
       if (window.__INITIAL_DATA__ && window.__INITIAL_DATA__.students) {
         const initS = window.__INITIAL_DATA__.students.find(s => s.id === studentId);
         if (initS) {
           initS.name = newName;
           initS.group = newGroup;
+          initS.groupUpdatedAt = nowTs;
         }
       }
 
       if (window.FirebaseSync && window.FirebaseSync.isInitialized) {
-        if (typeof window.FirebaseSync.updateStudentGroup === 'function') {
-          await window.FirebaseSync.updateStudentGroup(studentId, newGroup);
-        }
         await window.FirebaseSync.setClassData(state.data);
       }
 
@@ -2667,20 +2669,25 @@ document.addEventListener('DOMContentLoaded', () => {
       select.addEventListener('change', async (e) => {
         const studentId = e.target.dataset.id;
         const newGroup = parseInt(e.target.value, 10) || 1;
+        const nowTs = Date.now();
         const student = (state.data.students || []).find(s => s.id === studentId);
         if (student) {
           student.group = newGroup;
+          student.groupUpdatedAt = nowTs;
         }
-        state.data.lastUpdated = Date.now();
+        state.data.lastUpdated = nowTs;
         try {
           localStorage.setItem(StorageManager.getStorageKey(), JSON.stringify(state.data));
         } catch (err) {}
         if (window.__INITIAL_DATA__ && window.__INITIAL_DATA__.students) {
           const initS = window.__INITIAL_DATA__.students.find(s => s.id === studentId);
-          if (initS) initS.group = newGroup;
+          if (initS) {
+            initS.group = newGroup;
+            initS.groupUpdatedAt = nowTs;
+          }
         }
         if (window.FirebaseSync && window.FirebaseSync.isInitialized && typeof window.FirebaseSync.updateStudentGroup === 'function') {
-          await window.FirebaseSync.updateStudentGroup(studentId, newGroup);
+          await window.FirebaseSync.updateStudentGroup(studentId, newGroup, nowTs);
         }
         refreshData(state.data);
         showSyncToast(`🪑 Đã chuyển bé <strong>${student ? student.name : ''}</strong> sang Tổ ${newGroup}! Đã đồng bộ lên Đám Mây.`, '✅');
@@ -2726,17 +2733,22 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     });
 
+    const nowTs = Date.now();
     (groupSelects || []).forEach(select => {
       const studentId = select.dataset.id;
       const newGroup = parseInt(select.value, 10) || 1;
       const student = (state.data.students || []).find(s => s.id === studentId);
       if (student) {
         student.group = newGroup;
+        student.groupUpdatedAt = nowTs;
       }
     });
 
-    // 1. Lưu vào StorageManager (localStorage)
-    StorageManager.saveData(state.data);
+    // 1. Lưu vào localStorage
+    state.data.lastUpdated = nowTs;
+    try {
+      localStorage.setItem(StorageManager.getStorageKey(), JSON.stringify(state.data));
+    } catch (err) {}
 
     // Cập nhật RAM __INITIAL_DATA__
     if (window.__INITIAL_DATA__) {
@@ -2791,13 +2803,18 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!confirmed) return;
 
     // Tịnh tiến tổ: curGroup -> ((curGroup % 4) + 1)
+    const nowTs = Date.now();
     students.forEach(s => {
       const curGroup = parseInt(s.group, 10) || 1;
       s.group = (curGroup % 4) + 1;
+      s.groupUpdatedAt = nowTs;
     });
 
-    // 1. Tự động lưu vào StorageManager (localStorage)
-    StorageManager.saveData(state.data);
+    // 1. Tự động lưu vào localStorage
+    state.data.lastUpdated = nowTs;
+    try {
+      localStorage.setItem(StorageManager.getStorageKey(), JSON.stringify(state.data));
+    } catch (err) {}
 
     // 2. Cập nhật RAM __INITIAL_DATA__
     if (window.__INITIAL_DATA__) {
@@ -2846,12 +2863,17 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // Chia đều lần lượt vào Tổ 1, 2, 3, 4
+    const nowTs = Date.now();
     indices.forEach((studentIdx, rank) => {
       students[studentIdx].group = (rank % 4) + 1;
+      students[studentIdx].groupUpdatedAt = nowTs;
     });
 
-    // 1. Tự động lưu vào StorageManager (localStorage)
-    StorageManager.saveData(state.data);
+    // 1. Tự động lưu vào localStorage
+    state.data.lastUpdated = nowTs;
+    try {
+      localStorage.setItem(StorageManager.getStorageKey(), JSON.stringify(state.data));
+    } catch (err) {}
 
     // 2. Cập nhật RAM __INITIAL_DATA__
     if (window.__INITIAL_DATA__) {
@@ -4641,19 +4663,22 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     }
 
-    // Dự phòng Polling mỗi 2s để đảm bảo 100% không bao giờ trễ
-    setInterval(async () => {
-      try {
-        const remote = await StorageManager.pullFromServer();
-        if (remote && remote.students) {
-          const currentStars = (state.data && state.data.students) ? state.data.students.map(s => s.stars).join(',') : '';
-          const remoteStars = remote.students.map(s => s.stars).join(',');
-          if (currentStars !== remoteStars || remote.lastUpdated !== (state.data && state.data.lastUpdated)) {
-            refreshData(remote);
+    // Dự phòng Polling mỗi 2s chỉ chạy khi có local server (bỏ qua trên GitHub Pages / Vercel vì đã có Firebase realtime)
+    const isStaticHosting = window.location.hostname.endsWith('github.io') || window.location.hostname.endsWith('vercel.app');
+    if (!isStaticHosting) {
+      setInterval(async () => {
+        try {
+          const remote = await StorageManager.pullFromServer();
+          if (remote && remote.students) {
+            const currentStars = (state.data && state.data.students) ? state.data.students.map(s => s.stars).join(',') : '';
+            const remoteStars = remote.students.map(s => s.stars).join(',');
+            if (currentStars !== remoteStars || remote.lastUpdated !== (state.data && state.data.lastUpdated)) {
+              refreshData(remote);
+            }
           }
-        }
-      } catch (e) {}
-    }, 2000);
+        } catch (e) {}
+      }, 2000);
+    }
   }
 
   // Khởi tạo Google Firebase Realtime Cloud Sync
@@ -4758,6 +4783,21 @@ document.addEventListener('DOMContentLoaded', () => {
                   source: 'parent'
                 });
               }
+            }
+
+            // Bảo vệ phân tổ mới nhất: không cho phép bản tin Firebase cũ ghi đè lên tổ vừa sửa trên máy
+            const localGroupMap = new Map((state.data.students || []).map(s => [s.id, { group: s.group, groupUpdatedAt: s.groupUpdatedAt || 0 }]));
+            const studentsToSyncBack = [];
+            fbData.students.forEach(fbS => {
+              const localInfo = localGroupMap.get(fbS.id);
+              if (localInfo && localInfo.groupUpdatedAt > (fbS.groupUpdatedAt || 0) && localInfo.group !== fbS.group) {
+                fbS.group = localInfo.group;
+                fbS.groupUpdatedAt = localInfo.groupUpdatedAt;
+                studentsToSyncBack.push({ id: fbS.id, group: localInfo.group, groupUpdatedAt: localInfo.groupUpdatedAt });
+              }
+            });
+            if (studentsToSyncBack.length > 0 && window.FirebaseSync && typeof window.FirebaseSync.updateStudentGroup === 'function') {
+              studentsToSyncBack.forEach(item => window.FirebaseSync.updateStudentGroup(item.id, item.group, item.groupUpdatedAt));
             }
 
             // Cập nhật dữ liệu thời gian thực từ Cloud Firebase về máy

@@ -713,9 +713,13 @@ const StorageManager = {
     const student = (data.students || []).find(s => s.id === studentId);
     if (student) {
       student.group = parseInt(newGroupId, 10) || 1;
+      student.groupUpdatedAt = Date.now();
       if (window.__INITIAL_DATA__ && window.__INITIAL_DATA__.students) {
         const initStudent = window.__INITIAL_DATA__.students.find(s => s.id === studentId);
-        if (initStudent) initStudent.group = student.group;
+        if (initStudent) {
+          initStudent.group = student.group;
+          initStudent.groupUpdatedAt = student.groupUpdatedAt;
+        }
       }
       this.saveData(data);
     }

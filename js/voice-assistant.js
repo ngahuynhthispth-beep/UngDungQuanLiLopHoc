@@ -1163,6 +1163,8 @@
       if (confirmBtn) confirmBtn.style.display = 'none';
       if (cancelBtn) cancelBtn.style.display = 'none';
 
+      this.currentInterimText = '';
+      this.updateTranscriptDisplay(cmd.raw, cmd, false);
       this.applyCommandToDatabase(cmd, students);
     }
 

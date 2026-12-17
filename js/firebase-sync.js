@@ -230,22 +230,27 @@
       }
     },
 
-    // Cập nhật tổ cho học sinh trực tiếp lên Firebase (atomic update chỉ nhánh group, không ghi đè cả 35 em)
-    async updateStudentGroup(studentId, newGroupId) {
+    // Cập nhật tổ cho học sinh trực tiếp lên Firebase (hỗ trợ cả Array và Object trên Firebase, giữ groupUpdatedAt)
+    async updateStudentGroup(studentId, newGroupId, groupUpdatedAt = Date.now()) {
       if (!this.isInitialized || !this.db) return false;
       const newG = parseInt(newGroupId, 10) || 1;
       try {
         const ref = this.getClassRef();
         const snap = await ref.child('students').once('value');
-        const students = snap.val();
-        if (Array.isArray(students)) {
-          const idx = students.findIndex(s => s && s.id === studentId);
-          if (idx !== -1) {
+        const studentsVal = snap.val();
+        if (studentsVal) {
+          const entries = Array.isArray(studentsVal)
+            ? studentsVal.map((s, idx) => [String(idx), s])
+            : Object.entries(studentsVal);
+          const found = entries.find(([, s]) => s && s.id === studentId);
+          if (found) {
+            const [key, studentObj] = found;
             const updates = {};
-            updates[`students/${idx}/group`] = newG;
+            updates[`students/${key}/group`] = newG;
+            updates[`students/${key}/groupUpdatedAt`] = groupUpdatedAt;
             updates['lastUpdated'] = Date.now();
             await ref.update(updates);
-            console.log(`☁️ Firebase: Đã lưu chuyển tổ bé ${students[idx].name} sang Tổ ${newG}`);
+            console.log(`☁️ Firebase: Đã lưu chuyển tổ bé ${studentObj.name} sang Tổ ${newG}`);
             return true;
           }
         }

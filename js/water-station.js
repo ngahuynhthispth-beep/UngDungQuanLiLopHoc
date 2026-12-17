@@ -199,12 +199,14 @@
     openModal() {
       if (!this.modal) return;
       this.modal.classList.add('active');
+      document.body.classList.add('modal-open-hide-mic');
       this.render();
     }
 
     closeModal() {
       if (!this.modal) return;
       this.modal.classList.remove('active');
+      document.body.classList.remove('modal-open-hide-mic');
       this.updateHeaderBadge();
     }
 
