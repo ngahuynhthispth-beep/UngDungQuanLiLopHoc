@@ -118,7 +118,7 @@
       if (el.closest('#auth-banner')) return;
       var sig = (el.getAttribute('onclick') || '') + ' ' + (el.id || '') + ' ' + (el.textContent || '');
       // Chỉ xem: khoá MỌI nút tương tác, chỉ chừa nút xem/lọc/tìm kiếm
-      var isViewNav = /tất cả|tổ \d|thu gọn|xem chi tiết|thẻ linh thú|danh sách|cá nhân|thi đua|tìm|search|filter/i.test(sig) && !/điểm|sao|quà|xoá|sửa|thêm|reset/i.test(sig);
+      var isViewNav = /^\s*[×x]\s*$/.test(el.textContent||'') || /tất cả|tổ \d|thu gọn|xem chi tiết|thẻ linh thú|danh sách|cá nhân|thi đua|tìm|search|filter|quay về|đóng|close/i.test(sig) && !/điểm|sao|quà|xoá|sửa|thêm|reset/i.test(sig);
       if (lock && !isViewNav) { el.disabled = true; el.style.opacity = '1'; el.style.filter = 'none'; el.title = 'Chế độ chỉ xem'; el.style.pointerEvents = 'none'; }
       else if (!lock && el.title === 'Chế độ chỉ xem') { el.disabled = false; el.style.opacity = ''; el.title = ''; el.style.pointerEvents = ''; }
     });
@@ -136,7 +136,7 @@
     var el = e.target.closest('button,[onclick],input,select,textarea,a');
     if (!el || el.closest('#auth-banner')) return;
     var sig = (el.getAttribute('onclick') || '') + ' ' + (el.id || '') + ' ' + (el.textContent || '');
-    if (/tất cả|tổ \d|thu gọn|xem chi tiết|thẻ linh thú|danh sách|cá nhân|thi đua/i.test(sig) && !/điểm|sao|quà|xoá|sửa|thêm|reset/i.test(sig)) return;
+    if (/^\s*[×x]\s*$/.test(el.textContent||'') || /tất cả|tổ \d|thu gọn|xem chi tiết|thẻ linh thú|danh sách|cá nhân|thi đua|quay về|đóng|close/i.test(sig) && !/điểm|sao|quà|xoá|sửa|thêm|reset/i.test(sig)) return;
     e.preventDefault(); e.stopPropagation();
   }, true);
   setInterval(function(){ if(Auth.ready) applyUi(); }, 4000);
