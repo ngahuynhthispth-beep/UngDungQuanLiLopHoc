@@ -133,7 +133,7 @@
     if (!Auth.ready) return;
     var lock = Auth.isViewOnly() || (isParentPage && !Auth.hasParentAccess());
     if (!lock) return;
-    var el = e.target.closest('button,[onclick],input,select,textarea,a,[class*=card],[class*=btn],[class*=option]') || e.target;
+    var el = e.target.closest('button,input,select,textarea,a') || e.target.closest('[onclick],[class*=card],[class*=btn],[class*=option]') || e.target;
     if (!el || el.closest('#auth-banner')) return;
     var sig = (el.getAttribute('onclick') || '') + ' ' + (el.id || '') + ' ' + (el.textContent || '');
     if (/^\s*[×x]\s*$/.test(el.textContent||'') || /tất cả|tổ \d|thu gọn|xem chi tiết|thẻ linh thú|danh sách|cá nhân|thi đua|quay về|đóng|close/i.test(sig) && !/điểm|sao|quà|xoá|sửa|thêm|reset/i.test(sig)) return;
