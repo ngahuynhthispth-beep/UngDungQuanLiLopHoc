@@ -889,7 +889,7 @@
       const firstTwoWords = words.slice(0, 2).join(' ');
 
       // Nhóm động từ CỘNG
-      const positiveVerbs = ['cong', 'khen', 'thuong', 'tang', 'them', 'nap', 'uong'];
+      const positiveVerbs = ['cong', 'coc', 'khen', 'thuong', 'tang', 'them', 'nap', 'uong']; // 'coc': máy nghe nhầm 'cộng' thành 'cọc'
 
       // Kiểm tra xem từ "phát" có phải là "phát biểu", "phát thưởng" hay không
       const isPhatBieu = clean.includes('phat bieu') || clean.includes('phat thuong') || rawLower.includes('phát biểu') || rawLower.includes('phát');
