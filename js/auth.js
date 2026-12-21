@@ -86,8 +86,8 @@
     var banner = document.getElementById('auth-banner');
     if (!banner) {
       banner = document.createElement('div'); banner.id = 'auth-banner';
-      banner.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:99999;background:#1e3a5f;color:#fff;padding:8px 12px;font:14px system-ui;display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap';
-      document.body.appendChild(banner); document.body.style.paddingTop = '44px';
+      banner.style.cssText = 'position:fixed;top:8px;right:8px;z-index:99999;background:rgba(30,58,95,.94);color:#fff;padding:6px 10px;border-radius:999px;font:13px system-ui;display:flex;gap:6px;align-items:center;flex-wrap:wrap;max-width:94vw;box-shadow:0 2px 10px rgba(0,0,0,.25)';
+      document.body.appendChild(banner);
     }
     if (_lastSig===sig && banner.innerHTML) { /* banner unchanged, still lock new buttons below */ }
     else { _lastSig=sig;
@@ -101,10 +101,13 @@
       document.getElementById('auth-tokens-btn').onclick = showTokenManager;
       document.getElementById('auth-inbox-btn').onclick = function(){ alert('Yêu cầu phụ huynh gửi sẽ tự được ghi nhận khi app giáo viên đang mở. Số chờ xử lý hiện cạnh nút này.'); };
     } else if (Auth.enforced) {
-      banner.innerHTML = '👀 Chế độ chỉ xem (Ban giám khảo). Giáo viên đăng nhập để tương tác: <input id="auth-email" type="email" placeholder="Email giáo viên" style="max-width:170px"> <input id="auth-pw" type="password" placeholder="Mật khẩu" style="max-width:130px"> <button id="auth-in">Đăng nhập</button>';
-      document.getElementById('auth-in').onclick = function(){
-        Auth.signIn(document.getElementById('auth-email').value.trim(), document.getElementById('auth-pw').value)
-          .catch(function(e){ alert('Đăng nhập chưa được: ' + e.message); });
+      banner.innerHTML = '👀 Chỉ xem <button id="auth-open" style="border-radius:999px">Giáo viên đăng nhập</button>';
+      document.getElementById('auth-open').onclick = function(){
+        banner.innerHTML = '<input id="auth-email" type="email" placeholder="Email giáo viên" style="max-width:150px;border-radius:8px;padding:4px"> <input id="auth-pw" type="password" placeholder="Mật khẩu" style="max-width:110px;border-radius:8px;padding:4px"> <button id="auth-in" style="border-radius:999px">Đăng nhập</button>';
+        document.getElementById('auth-in').onclick = function(){
+          Auth.signIn(document.getElementById('auth-email').value.trim(), document.getElementById('auth-pw').value)
+            .catch(function(e){ alert('Đăng nhập chưa được: ' + e.message); });
+        };
       };
     } else {
       banner.innerHTML = '⚠️ Giai đoạn chuyển tiếp: phân quyền chưa bật (chưa có tài khoản giáo viên trong Firebase). Xem HUONG_DAN_PHAN_QUYEN.md để bật.';
@@ -116,7 +119,7 @@
       var sig = (el.getAttribute('onclick') || '') + ' ' + (el.id || '') + ' ' + (el.textContent || '');
       // Chỉ xem: khoá MỌI nút tương tác, chỉ chừa nút xem/lọc/tìm kiếm
       var isViewNav = /tất cả|tổ \d|thu gọn|xem chi tiết|thẻ linh thú|danh sách|cá nhân|thi đua|tìm|search|filter/i.test(sig) && !/điểm|sao|quà|xoá|sửa|thêm|reset/i.test(sig);
-      if (lock && !isViewNav) { el.disabled = true; el.style.opacity = '.45'; el.title = 'Chế độ chỉ xem'; el.style.pointerEvents = 'none'; }
+      if (lock && !isViewNav) { el.disabled = true; el.style.opacity = '.92'; el.title = 'Chế độ chỉ xem'; el.style.pointerEvents = 'none'; }
       else if (!lock && el.title === 'Chế độ chỉ xem') { el.disabled = false; el.style.opacity = ''; el.title = ''; el.style.pointerEvents = ''; }
     });
     if (isParentPage && Auth.hasParentAccess()) {
