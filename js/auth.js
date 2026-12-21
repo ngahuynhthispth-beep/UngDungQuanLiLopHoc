@@ -119,7 +119,7 @@
       var sig = (el.getAttribute('onclick') || '') + ' ' + (el.id || '') + ' ' + (el.textContent || '');
       // Chỉ xem: khoá MỌI nút tương tác, chỉ chừa nút xem/lọc/tìm kiếm
       var isViewNav = /tất cả|tổ \d|thu gọn|xem chi tiết|thẻ linh thú|danh sách|cá nhân|thi đua|tìm|search|filter/i.test(sig) && !/điểm|sao|quà|xoá|sửa|thêm|reset/i.test(sig);
-      if (lock && !isViewNav) { el.disabled = true; el.style.opacity = '.92'; el.title = 'Chế độ chỉ xem'; el.style.pointerEvents = 'none'; }
+      if (lock && !isViewNav) { el.disabled = true; el.style.opacity = '1'; el.style.filter = 'none'; el.title = 'Chế độ chỉ xem'; el.style.pointerEvents = 'none'; }
       else if (!lock && el.title === 'Chế độ chỉ xem') { el.disabled = false; el.style.opacity = ''; el.title = ''; el.style.pointerEvents = ''; }
     });
     if (isParentPage && Auth.hasParentAccess()) {
