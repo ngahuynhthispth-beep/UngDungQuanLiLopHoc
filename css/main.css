@@ -2637,6 +2637,63 @@ body.modal-open-hide-mic .floating-voice-container {
   gap: 4px;
 }
 
+
+/* Hai thẻ Cộng / Trừ + xem trước lệnh (mic nói chấm điểm 2026-12-21) */
+.voice-action-cards {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+.voice-action-card {
+  flex: 1;
+  min-height: 48px;
+  min-width: 104px;
+  padding: 10px 18px;
+  border-radius: 16px;
+  font-size: 17px;
+  font-weight: 900;
+  cursor: pointer;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.12);
+  color: #E2E8F0;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+.voice-action-card.add.selected {
+  background: linear-gradient(135deg, #22C55E, #16A34A);
+  border-color: #BBF7D0;
+  color: #FFFFFF;
+  box-shadow: 0 4px 14px rgba(34, 197, 94, 0.55);
+  transform: scale(1.04);
+}
+.voice-action-card.subtract.selected {
+  background: linear-gradient(135deg, #EF4444, #DC2626);
+  border-color: #FECACA;
+  color: #FFFFFF;
+  box-shadow: 0 4px 14px rgba(239, 68, 68, 0.55);
+  transform: scale(1.04);
+}
+.floating-voice-preview {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+  font-size: 14px;
+  font-weight: 700;
+  color: #F8FAFC;
+}
+.voice-preview-badge {
+  padding: 3px 10px;
+  border-radius: 10px;
+  font-weight: 900;
+  white-space: nowrap;
+}
+.voice-preview-badge.add { background: #DCFCE7; color: #15803D; }
+.voice-preview-badge.subtract { background: #FEE2E2; color: #DC2626; }
+.voice-preview-missing { color: #FCD34D; }
+.voice-preview-default { font-size: 12px; color: #CBD5E1; font-weight: 600; }
+
 .floating-voice-chips {
   display: flex;
   flex-wrap: wrap;
@@ -2839,6 +2896,8 @@ body.modal-open-hide-mic .floating-voice-container {
     justify-content: flex-end;
     margin-left: 0;
   }
+  .voice-action-cards { width: 100%; }
+  .voice-action-card { min-width: 0; font-size: 16px; }
   .live-sync-toast-container {
     top: auto;
     bottom: 16px;

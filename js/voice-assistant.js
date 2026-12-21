@@ -55,7 +55,7 @@
   // Chuyển đổi từ ngữ chỉ số lượng tiếng Việt thành số
   function parseVietnameseNumber(text) {
     if (!text) return null;
-    const rawLower = text.toLowerCase();
+    const rawLower = text.toLowerCase().replace(/\b(?:tổ|to|nhóm|nhom)\s+[1-4]\b/gi, ' ');
 
     // Tìm số dạng chữ số trực tiếp: 1, 2, 5, 10, ...
     const digitMatch = rawLower.match(/\b(\d+)\s*(?:điểm|diem|sao|star|d|p)?\b/);
@@ -127,6 +127,11 @@
       this.pendingExecutionCmd = null;
       this.pendingExecutionStudents = null;
       this.pendingExecutionTimer = null;
+      // Chế độ thẻ Cộng/Trừ (2026-12-21): cô bấm thẻ trước, chỉ đọc tên bé + số điểm.
+      // Mic nghe liên tục, KHÔNG tự chốt; chỉ bấm ➤ Gửi mới ngắt và thực thi, ✖ Hủy mới bỏ.
+      this.selectedAction = 'add'; // 'add' | 'subtract', mặc định Cộng mỗi lần mở mic
+      this.cardSessionActive = false; // phiên nghe theo thẻ đang mở (kể cả lúc tạm dừng để sửa từ)
+      this.isEditingWord = false;
       this.normalizeTranscript = normalizeTranscript;
 
       this.loadVoices();
@@ -280,13 +285,14 @@
           this.isListening = false;
 
           const pendingText = (this.currentInterimText || '').trim();
-          // Mic tự ngắt (chưa nghe được chữ, hoặc mới nghe một đoạn trên điện thoại):
-          // tự khởi động lại tối đa 5 lần trong 15 giây để cô không phải bấm lại.
-          if (wasListening && !wasManualStop && !this.pendingExecutionCmd && this.tryAutoRestart(pendingText)) {
-            return;
+          // Phiên thẻ Cộng/Trừ: mic tự ngắt thì tự nối lại nghe tiếp, KHÔNG tự chốt lệnh.
+          // Chỉ bấm ➤ Gửi mới thực thi, ✖ Hủy mới bỏ (isManualStop).
+          if (this.cardSessionActive && !wasManualStop && !this.isEditingWord) {
+            if (this.tryAutoRestart(pendingText)) return;
           }
           this.updateUiState(false, 'webspeech');
-          if (wasListening && !wasManualStop && pendingText && !this.pendingExecutionCmd) {
+          // Ngoài phiên thẻ (luồng cũ): giữ nguyên hành vi chốt câu đã nghe.
+          if (!this.cardSessionActive && wasListening && !wasManualStop && pendingText && !this.pendingExecutionCmd) {
             this.currentInterimText = '';
             this.sessionPrefixText = '';
             this.processCommand(pendingText);
@@ -301,12 +307,21 @@
           if (event.error === 'aborted' && this.isListening && !this.isManualStop) {
             return;
           }
-          if (event.error === 'network' && !this.isManualStop && this.networkRetryCount < 2) {
+          if (event.error === 'network' && !this.isManualStop && (this.cardSessionActive || this.networkRetryCount < 2)) {
             this.networkRetryCount++;
-            return; // thử lại qua onend, chưa báo lỗi vội
+            if (this.networkRetryCount === 3) {
+              this.showStatusToast('Mạng đang chập chờn, app vẫn đang cố nghe tiếp. Cô cứ nói tên bé và số điểm nhé!', '⚠️');
+            }
+            return; // thử lại qua onend (tự nối lại), chưa tắt mic
+          }
+          if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+            this.cardSessionActive = false;
+            this.isManualStop = true;
           }
           this.isListening = false;
           this.updateUiState(false, 'webspeech');
+          this.updateActionCardsUi();
+          this.updateCommandPreview();
           let errMsg = 'Không nhận diện được giọng nói.';
           if (event.error === 'not-allowed') {
             errMsg = 'Trình duyệt chưa được cấp quyền dùng Micro. Cô hãy bấm vào biểu tượng ổ khóa/camera trên thanh địa chỉ để BẬT Micro nhé!';
@@ -317,7 +332,8 @@
         };
 
         this.recognition.onresult = (event) => {
-          if (this.isManualStop || this.pendingExecutionCmd) return;
+          if (this.isManualStop || this.isEditingWord) return;
+          if (!this.cardSessionActive && this.pendingExecutionCmd) return;
 
           let sessionFinal = '';
           let sessionInterim = '';
@@ -356,7 +372,10 @@
             this.updateInterimDisplay(fullLive);
           }
 
-          // While user is still speaking (interim results active), keep waiting without cutting off
+          // Phiên thẻ Cộng/Trừ: nghe liên tục, chữ gom dần, KHÔNG tự chốt theo im lặng.
+          // Cô sửa/xóa từ, nói tiếp nghe tiếp; chỉ bấm ➤ Gửi mới ngắt và thực thi.
+          if (this.cardSessionActive) return;
+
           if (sessionInterim) {
             clearTimeout(this.speechFinalDebounceTimer);
             return;
@@ -364,28 +383,12 @@
 
           if (fullFinal) {
             clearTimeout(this.speechFinalDebounceTimer);
-
-            let isComplete = false;
-            try {
-              const data = (window.StorageManager && window.StorageManager.loadData()) || {};
-              const students = data.students || [];
-              const norm = normalizeTranscript(fullFinal);
-              const parsed = this.parseCommandGrammar(fullFinal, norm, students);
-              const hasTarget = (parsed.students && parsed.students.length > 0) || parsed.student || parsed.isClassWide || parsed.targetGroupId;
-              if (parsed.actionFound && hasTarget && parsed.points) {
-                isComplete = true;
-              }
-            } catch (err) { }
-
-            // Wait long enough (1.4s complete / 2.2s incomplete) so the teacher can finish reasons or multiple names naturally
-            const debounceMs = isComplete ? 1400 : 2200;
-
             this.speechFinalDebounceTimer = setTimeout(() => {
               const textToProcess = fullFinal;
               this.currentInterimText = '';
               this.stop();
               this.processCommand(textToProcess);
-            }, debounceMs);
+            }, 2200);
           }
         };
       } catch (e) {
@@ -396,11 +399,76 @@
 
     toggleListening() {
       this.unlockAudio();
+      if (this.cardSessionActive) {
+        // Đang trong phiên thẻ: chỉ ➤ Gửi (thực thi) hoặc ✖ Hủy (bỏ) mới ngắt lệnh.
+        this.showStatusToast('Cô đọc tên bé và số điểm, xong bấm ➤ Gửi nhé. Muốn bỏ thì bấm ✖ Hủy ạ.', '🎙️');
+        return;
+      }
       if (this.isListening) {
         this.stopAndProcess();
       } else {
         this.start();
       }
+    }
+
+    // Chọn thẻ Cộng / Trừ (đổi bất cứ lúc nào trước khi Gửi, thẻ thắng chữ nói trong câu)
+    selectAction(action) {
+      this.selectedAction = (action === 'subtract') ? 'subtract' : 'add';
+      this.updateActionCardsUi();
+      this.updateCommandPreview();
+    }
+
+    updateActionCardsUi() {
+      const wrap = document.getElementById('voiceActionCards');
+      const btnAdd = document.getElementById('btnVoiceActionAdd');
+      const btnSub = document.getElementById('btnVoiceActionSubtract');
+      const show = this.cardSessionActive;
+      if (wrap) wrap.style.display = show ? 'flex' : 'none';
+      if (btnAdd) {
+        btnAdd.classList.toggle('selected', this.selectedAction === 'add');
+        btnAdd.setAttribute('aria-pressed', this.selectedAction === 'add' ? 'true' : 'false');
+      }
+      if (btnSub) {
+        btnSub.classList.toggle('selected', this.selectedAction === 'subtract');
+        btnSub.setAttribute('aria-pressed', this.selectedAction === 'subtract' ? 'true' : 'false');
+      }
+    }
+
+    // Xem trước lệnh sẽ thực thi: thẻ + điểm (kèm mặc định) + tên bé đã nhận diện
+    updateCommandPreview() {
+      const previewEl = document.getElementById('floatingVoicePreview');
+      if (!previewEl) return;
+      if (!this.cardSessionActive) { previewEl.style.display = 'none'; previewEl.innerHTML = ''; return; }
+      const isSub = this.selectedAction === 'subtract';
+      const text = (this.currentInterimText || '').trim();
+      let cmd = null;
+      if (text) {
+        try {
+          const data = (window.StorageManager && window.StorageManager.loadData()) || { students: [] };
+          cmd = this.parseCommandGrammar(text, normalizeTranscript(text), data.students || []);
+        } catch (e) { }
+      }
+      const points = cmd ? cmd.points : (isSub ? 2 : 5);
+      const badge = isSub
+        ? `<span class="voice-preview-badge subtract">➖ TRỪ ${points} ⭐</span>`
+        : `<span class="voice-preview-badge add">➕ CỘNG ${points} ⭐</span>`;
+      let targetHtml;
+      const hasTarget = cmd && (cmd.isClassWide || cmd.targetGroupId || (cmd.students && cmd.students.length > 0) || cmd.student);
+      if (hasTarget) {
+        let targetText = 'Cả lớp';
+        if (cmd.targetGroupId) targetText = `Tổ ${cmd.targetGroupId}`;
+        else if (!cmd.isClassWide) {
+          const list = (cmd.students && cmd.students.length > 0) ? cmd.students : [cmd.student];
+          targetText = formatStudentNamesList(list);
+        }
+        targetHtml = `cho <strong>${escapeHtml(targetText)}</strong>`;
+      } else {
+        targetHtml = `<span class="voice-preview-missing">chưa nghe tên bé — cô đọc tên bé nhé</span>`;
+      }
+      const defaultNote = (!cmd || !cmd.pointsExplicit)
+        ? ` <span class="voice-preview-default">(mặc định ${points} ⭐ vì chưa đọc số điểm)</span>` : '';
+      previewEl.innerHTML = `${badge} ${targetHtml}${defaultNote}`;
+      previewEl.style.display = 'flex';
     }
 
     stopAndProcess() {
@@ -412,32 +480,76 @@
       }
     }
 
-    // Nút ➤ Gửi: nói xong bấm gửi ngay, không chờ app tự chốt (debounce)
+    // Nút ➤ Gửi: chỉ lúc này mới ngắt mic và thực thi lệnh (phiên thẻ Cộng/Trừ)
     sendNow() {
       if (this._sendingNow) return;
-      // Đang chờ chốt (tự chốt sau im lặng) thì Gửi = áp dụng ngay
-      if (this.pendingExecutionCmd) { this.confirmPendingCommand(); return; }
+      if (this.pendingExecutionCmd && !this.cardSessionActive) { this.confirmPendingCommand(); return; }
       const text = (this.currentInterimText || '').trim();
-      if (!text) return;
+      const isSub = this.selectedAction === 'subtract';
+      if (!text) {
+        this.showStatusToast(`Chưa nghe tên bé. Cô đọc tên bé và số điểm rồi bấm ➤ Gửi nhé! (Thẻ đang chọn: ${isSub ? '➖ Trừ' : '➕ Cộng'})`, '❓');
+        this.updateCommandPreview();
+        return; // mic vẫn nghe tiếp
+      }
+      const data = (window.StorageManager && window.StorageManager.loadData()) || { students: [] };
+      const students = data.students || [];
+      const cmd = this.parseCommandGrammar(text, normalizeTranscript(text), students);
+      const hasTarget = cmd.isClassWide || cmd.targetGroupId || (cmd.students && cmd.students.length > 0) || cmd.student;
+      if (!hasTarget) {
+        this.showStatusToast(`Chưa rõ tên bé trong câu "${text}". Cô đọc lại tên bé (hoặc bấm vào từ sai để sửa) rồi bấm ➤ Gửi nhé, app vẫn đang nghe ạ.`, '❓');
+        this.updateCommandPreview();
+        if (!this.isListening && !this.isEditingWord) this.resumeCardListening();
+        return; // không thực thi, mic nghe tiếp để cô nói bổ sung
+      }
       this._sendingNow = true;
       try {
         clearTimeout(this.speechFinalDebounceTimer);
+        clearTimeout(this.restartTimer);
+        this.cardSessionActive = false;
+        this.isEditingWord = false;
         this.currentInterimText = '';
         this.sessionPrefixText = '';
-        const confirmBtn = document.getElementById('btnConfirmVoiceLive');
-        if (confirmBtn) confirmBtn.style.display = 'none';
         this.stop();
-        this.processCommand(text);
-        // Câu hợp lệ sẽ thành pendingExecutionCmd: áp dụng luôn trong cùng lần bấm Gửi
-        if (this.pendingExecutionCmd) this.confirmPendingCommand();
+        this.updateActionCardsUi();
+        this.updateCommandPreview();
+        this.updateTranscriptDisplay(cmd.raw, cmd, false);
+        this.applyCommandToDatabase(cmd, students);
       } finally {
         this._sendingNow = false;
+      }
+    }
+
+    // Nối lại phiên nghe thẻ sau khi sửa từ / mic tự ngắt (giữ chữ đã có làm tiền tố)
+    resumeCardListening() {
+      if (!this.cardSessionActive || !this.recognition) return;
+      this.isManualStop = false;
+      this.sessionPrefixText = (this.currentInterimText || '').trim();
+      this.lastSessionFinal = '';
+      try {
+        this.recognition.start();
+      } catch (e) {
+        if (e && e.name === 'InvalidStateError') {
+          try { this.recognition.abort(); } catch (err) { }
+          clearTimeout(this.restartTimer);
+          this.restartTimer = setTimeout(() => {
+            if (!this.cardSessionActive || this.isManualStop || this.isEditingWord) return;
+            try { this.recognition.start(); } catch (err) { }
+          }, 200);
+        }
       }
     }
 
     start() {
       this.isManualStop = false;
       this.unlockAudio();
+      if (this.engine !== 'whisper') {
+        // Mở phiên thẻ: mặc định Cộng, cô bấm thẻ Trừ nếu muốn trừ, chỉ đọc tên bé + số điểm
+        this.selectedAction = 'add';
+        this.cardSessionActive = true;
+        this.isEditingWord = false;
+        this.currentInterimText = '';
+        this.sessionPrefixText = '';
+      }
       if (this.engine === 'whisper') {
         if (!this.groqApiKey) {
           this.showStatusToast('Cô chưa nhập Groq API Key. Đang mở hộp cài đặt...', '⚠️');
@@ -454,6 +566,7 @@
 
     stop() {
       this.isManualStop = true;
+      clearTimeout(this.restartTimer);
       if (this.engine === 'whisper') {
         this.stopWhisper();
       } else {
@@ -472,6 +585,8 @@
         this.autoRestartCount = 0;
         this.autoRestartWindowStart = Date.now();
         this.networkRetryCount = 0;
+        this.updateActionCardsUi();
+        this.updateCommandPreview();
         this.recognition.start();
       } catch (e) {
         if (e && e.name === 'InvalidStateError') {
@@ -487,40 +602,40 @@
       }
     }
 
-    // Tự khởi động lại mic khi trình duyệt tự ngắt: tối đa 5 lần / 15 giây, chống vòng lặp
+    // Tự khởi động lại mic khi trình duyệt tự ngắt.
+    // Phiên thẻ: nghe liên tục tới khi cô bấm Gửi/Hủy; ngắt dồn dập thì chờ lâu dần, không bỏ cuộc.
     tryAutoRestart(pendingText) {
       const now = Date.now();
       if (!this.autoRestartWindowStart || now - this.autoRestartWindowStart > 15000) {
         this.autoRestartWindowStart = now;
         this.autoRestartCount = 0;
       }
-      if (this.autoRestartCount >= 5) return false;
       this.autoRestartCount++;
+      if (!this.cardSessionActive && this.autoRestartCount > 5) return false;
       // Giữ chữ đã nghe để gom câu qua các phiên (điện thoại continuous=false)
       if (pendingText) this.sessionPrefixText = pendingText;
       this.isListening = true;
       this.updateUiState(true, 'webspeech');
+      const delay = this.autoRestartCount <= 5 ? 250 : Math.min(2000, 250 * this.autoRestartCount);
       clearTimeout(this.restartTimer);
       this.restartTimer = setTimeout(() => {
-        if (this.isManualStop || this.pendingExecutionCmd) return;
+        if (this.isManualStop || this.isEditingWord) return;
+        if (!this.cardSessionActive && this.pendingExecutionCmd) return;
         try { this.recognition.start(); } catch (e) {
-          // Đã nghe được chữ mà không restart được nữa thì chốt câu đã nghe
-          const text = (this.currentInterimText || '').trim();
-          this.isListening = false;
-          this.updateUiState(false, 'webspeech');
-          if (text) { this.currentInterimText = ''; this.sessionPrefixText = ''; this.processCommand(text); }
+          if (this.cardSessionActive) {
+            // Chưa start lại được: thử tiếp sau 1s, vẫn giữ phiên và chữ đã nghe
+            clearTimeout(this.restartTimer);
+            this.restartTimer = setTimeout(() => {
+              if (this.cardSessionActive && !this.isManualStop && !this.isEditingWord) this.resumeCardListening();
+            }, 1000);
+          } else {
+            const text = (this.currentInterimText || '').trim();
+            this.isListening = false;
+            this.updateUiState(false, 'webspeech');
+            if (text) { this.currentInterimText = ''; this.sessionPrefixText = ''; this.processCommand(text); }
+          }
         }
-      }, 250);
-      // Đã có chữ mà cô ngừng nói: chốt sau 2.5s nếu không nghe thêm
-      if (pendingText) {
-        clearTimeout(this.speechFinalDebounceTimer);
-        this.speechFinalDebounceTimer = setTimeout(() => {
-          if (this.isManualStop || this.pendingExecutionCmd) return;
-          const text = (this.currentInterimText || '').trim();
-          this.stop();
-          if (text) { this.currentInterimText = ''; this.sessionPrefixText = ''; this.processCommand(text); }
-        }, 2500);
-      }
+      }, delay);
       return true;
     }
 
@@ -657,13 +772,15 @@
       const cancelBtn = document.getElementById('btnCancelVoiceLive');
       const confirmBtn = document.getElementById('btnConfirmVoiceLive');
 
-      // Clear any pending command when new speech starts
-      if (this.pendingExecutionTimer) {
-        clearTimeout(this.pendingExecutionTimer);
-        this.pendingExecutionTimer = null;
+      if (!this.cardSessionActive) {
+        // Clear any pending command when new speech starts (luồng cũ)
+        if (this.pendingExecutionTimer) {
+          clearTimeout(this.pendingExecutionTimer);
+          this.pendingExecutionTimer = null;
+        }
+        this.pendingExecutionCmd = null;
+        this.pendingExecutionStudents = null;
       }
-      this.pendingExecutionCmd = null;
-      this.pendingExecutionStudents = null;
 
       // Keep exact interim text without substituting words
       const displayText = (interimText || '').trim();
@@ -675,11 +792,15 @@
       }
       if (liveBar && liveText) {
         liveBar.classList.add('active');
-        liveText.innerHTML = `🔴 <strong>Đang nghe:</strong> <em>"${displayText}..."</em>`;
+        liveText.innerHTML = this.cardSessionActive
+          ? `🔴 <strong>Đang nghe:</strong> <em>"${escapeHtml(displayText)}"</em> <span style="font-size:11.5px;color:#FCD34D;">(đọc tiếp thoải mái, xong bấm ➤ Gửi)</span>`
+          : `🔴 <strong>Đang nghe:</strong> <em>"${displayText}..."</em>`;
         if (cancelBtn) cancelBtn.style.display = 'inline-flex';
-        if (confirmBtn) { confirmBtn.textContent = '➤ Gửi'; confirmBtn.style.display = displayText ? 'inline-flex' : 'none'; }
+        if (confirmBtn) { confirmBtn.textContent = '➤ Gửi'; confirmBtn.style.display = (this.cardSessionActive || displayText) ? 'inline-flex' : 'none'; }
 
         this.renderWordChips(displayText);
+        this.updateActionCardsUi();
+        this.updateCommandPreview();
       }
     }
 
@@ -710,8 +831,8 @@
       const words = this.currentInterimText.trim().split(/\s+/).filter(Boolean);
       if (idx < 0 || idx >= words.length) return;
 
-      // Pause mic while editing so incoming speech results never overwrite manual edits
-      if (this.isListening) this.stop();
+      // Tạm dừng nghe khi sửa từ để chữ mới không ghi đè; sửa xong nghe tiếp nối vào
+      this.pauseForWordEdit();
       clearTimeout(this.speechFinalDebounceTimer);
       const chipsEl = document.getElementById('floatingVoiceChips');
       if (!chipsEl) return;
@@ -747,6 +868,7 @@
       closeBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         this.renderWordChips(this.currentInterimText);
+        this.finishWordEdit();
       });
       editor.querySelectorAll('.voice-quick-pick-btn').forEach(btn => {
         btn.addEventListener('click', (e) => {
@@ -761,7 +883,9 @@
           commitEdit();
         } else if (e.key === 'Escape') {
           e.preventDefault();
+          e.stopPropagation();
           this.renderWordChips(this.currentInterimText);
+          this.finishWordEdit();
         }
       });
       setTimeout(() => {
@@ -770,13 +894,39 @@
       }, 20);
     }
 
-    // Replace word at idx with newWord and re-evaluate command
+    pauseForWordEdit() {
+      if (!this.cardSessionActive) { if (this.isListening) this.stop(); return; }
+      this.isEditingWord = true;
+      clearTimeout(this.restartTimer);
+      clearTimeout(this.speechFinalDebounceTimer);
+      if (this.recognition) { try { this.recognition.abort(); } catch (e) { } }
+      this.isListening = false;
+      const liveBar = document.getElementById('floatingVoiceLiveBar');
+      if (liveBar) liveBar.classList.add('active');
+      this.updateActionCardsUi();
+      this.updateCommandPreview();
+    }
+
+    finishWordEdit() {
+      if (!this.cardSessionActive) return;
+      this.isEditingWord = false;
+      this.sessionPrefixText = (this.currentInterimText || '').trim();
+      this.updateActionCardsUi();
+      this.updateCommandPreview();
+      const confirmBtn = document.getElementById('btnConfirmVoiceLive');
+      if (confirmBtn) confirmBtn.style.display = 'inline-flex';
+      const cancelBtn = document.getElementById('btnCancelVoiceLive');
+      if (cancelBtn) cancelBtn.style.display = 'inline-flex';
+      this.resumeCardListening(); // nói tiếp, app nghe tiếp nối vào chữ đã sửa
+    }
+
+    // Replace word at idx with newWord; in card session just update preview and keep listening
     replaceWordAt(idx, newWord) {
       if (!this.currentInterimText) return;
       const words = this.currentInterimText.trim().split(/\s+/).filter(Boolean);
       if (idx < 0 || idx >= words.length) return;
 
-      if (this.isListening) this.stop();
+      if (!this.cardSessionActive && this.isListening) this.stop();
       const oldWord = words[idx];
       const replacement = (newWord || '').trim();
       if (!replacement) {
@@ -788,7 +938,12 @@
       words.splice(idx, 1, ...replacement.split(/\s+/).filter(Boolean));
       this.currentInterimText = words.join(' ');
       this.showStatusToast(`Đã đổi "${oldWord}" ➔ "${replacement}"`, '✏️');
-      this.processCommand(this.currentInterimText);
+      if (this.cardSessionActive) {
+        this.renderWordChips(this.currentInterimText);
+        this.finishWordEdit();
+      } else {
+        this.processCommand(this.currentInterimText);
+      }
     }
 
     // Xóa 1 từ cụ thể tại vị trí idx khi cô bấm vào dấu ✖ của từ đó
@@ -800,13 +955,22 @@
       if (!this.currentInterimText) return;
       const words = this.currentInterimText.trim().split(/\s+/).filter(Boolean);
       if (idx >= 0 && idx < words.length) {
-        if (this.isListening) this.stop();
+        if (this.cardSessionActive) this.pauseForWordEdit();
+        else if (this.isListening) this.stop();
         const deletedWord = words[idx];
         words.splice(idx, 1);
         this.currentInterimText = words.join(' ');
         this.showStatusToast(`Đã xóa từ: "${deletedWord}"`, '🗑️');
 
-        if (words.length > 0) {
+        if (this.cardSessionActive) {
+          // Xóa xong nghe tiếp; xóa hết chữ cũng giữ phiên, cô đọc lại tên bé
+          this.renderWordChips(this.currentInterimText);
+          const liveText = document.getElementById('floatingVoiceLiveText');
+          if (liveText && !this.currentInterimText) {
+            liveText.innerHTML = `🔴 <strong>Đang nghe:</strong> <em>cô đọc tên bé và số điểm nhé</em>`;
+          }
+          this.finishWordEdit();
+        } else if (words.length > 0) {
           this.processCommand(this.currentInterimText);
         } else {
           this.cancelCommand('Đã xóa hết câu lệnh.');
@@ -826,7 +990,11 @@
       this.currentInterimText = '';
       this.sessionPrefixText = '';
       this.lastSessionFinal = '';
+      this.cardSessionActive = false;
+      this.isEditingWord = false;
       this.stop();
+      this.updateActionCardsUi();
+      this.updateCommandPreview();
 
       const liveBar = document.getElementById('floatingVoiceLiveBar');
       const liveText = document.getElementById('floatingVoiceLiveText');
@@ -997,8 +1165,16 @@
         });
       }
 
+      // Thẻ Cộng/Trừ đã chọn thắng chữ nói trong câu (cô lỡ nói cộng/trừ cũng không xung đột)
+      const actionFromCard = !!this.cardSessionActive;
+      if (actionFromCard) {
+        isNegative = this.selectedAction === 'subtract';
+        actionFound = true;
+      }
+
       let points = parseVietnameseNumber(numberSearchText, targetGroupId);
-      if (!points || points <= 0 || points > 100) {
+      const pointsExplicit = !!(points && points > 0 && points <= 100);
+      if (!pointsExplicit) {
         points = isNegative ? 2 : 5; // Mặc định: trừ 2 hoặc cộng 5 nếu cô không đọc số điểm
       }
 
@@ -1038,7 +1214,7 @@
       if (!naturalReason && (normalized || raw)) {
         let remnant = normalized || raw;
         remnant = remnant.replace(/^(?:cô|thầy|em|tôi|bạn|xin|hãy|vui lòng|làm ơn)\s+/iu, '');
-        remnant = remnant.replace(/^(?:cộng|khen|thưởng|tặng|thêm|trừ|bớt|phạt|nhắc|nhắc\s+nhở|cho)\s*/iu, '');
+        remnant = remnant.replace(/^(?:cộng|cọc|khen|thưởng|tặng|thêm|trừ|bớt|phạt|nhắc|nhắc\s+nhở|cho)\s*/iu, '');
         remnant = remnant.replace(/^(?:cho\s+)?(?:bạn|bé|em|học sinh)?\s+/iu, '');
         if (Array.isArray(students)) {
           students.forEach(s => {
@@ -1112,7 +1288,9 @@
         isNegative,
         actionFound,
         actionUnknown: !actionFound,
+        actionFromCard,
         points,
+        pointsExplicit,
         reason,
         naturalReason,
         student,
@@ -1244,6 +1422,9 @@
       const cancelBtn = document.getElementById('btnCancelVoiceLive');
       if (confirmBtn) confirmBtn.style.display = 'none';
       if (cancelBtn) cancelBtn.style.display = 'none';
+      this.cardSessionActive = false;
+      this.updateActionCardsUi();
+      this.updateCommandPreview();
 
       this.currentInterimText = '';
       this.updateTranscriptDisplay(cmd.raw, cmd, false);
@@ -1524,12 +1705,22 @@
           if (liveText) {
             const hint = isWhisper
               ? `🟣 <strong>Whisper AI:</strong> Đang thu âm... <em>(Thả tay hoặc bấm dừng để nhận diện siêu tốc)</em>`
-              : `🔴 <strong>Đang lắng nghe...</strong> <em>(Nói: "Trừ Gia Hưng 5 điểm" hoặc "Cộng Minh An 10 điểm")</em>`;
+              : (this.cardSessionActive && this.currentInterimText
+                ? `🔴 <strong>Đang nghe:</strong> <em>"${escapeHtml(this.currentInterimText)}"</em> <span style="font-size:11.5px;color:#FCD34D;">(đọc tiếp thoải mái, xong bấm ➤ Gửi)</span>`
+                : `🔴 <strong>Đang nghe:</strong> <em>chọn thẻ Cộng/Trừ rồi đọc tên bé và số điểm, ví dụ "Minh An 10 điểm"</em>`);
             liveText.innerHTML = hint;
+            if (this.cardSessionActive) {
+              const cancelBtn = document.getElementById('btnCancelVoiceLive');
+              const confirmBtn = document.getElementById('btnConfirmVoiceLive');
+              if (cancelBtn) cancelBtn.style.display = 'inline-flex';
+              if (confirmBtn) { confirmBtn.textContent = '➤ Gửi'; confirmBtn.style.display = 'inline-flex'; }
+              this.updateActionCardsUi();
+              this.updateCommandPreview();
+            }
           }
         } else {
           setTimeout(() => {
-            if (!this.isListening && !this.pendingExecutionCmd && liveBar) {
+            if (!this.isListening && !this.pendingExecutionCmd && !this.cardSessionActive && liveBar) {
               liveBar.classList.remove('active');
             }
           }, 1200);
@@ -1542,7 +1733,7 @@
           if (statusText) {
             statusText.innerHTML = isWhisper
               ? '🟣 Whisper AI: <strong>Đang thu âm...</strong> Cô hãy nói xong rồi bấm dừng hoặc thả tay!'
-              : 'Cô hãy nói: <strong>"Cộng (hoặc Trừ) + Tên học sinh + Số điểm"</strong>...';
+              : 'Cô bấm thẻ <strong>➕ Cộng / ➖ Trừ</strong> rồi đọc: <strong>"Tên học sinh + Số điểm"</strong>, xong bấm ➤ Gửi...';
           }
           if (wave) wave.style.display = 'flex';
         } else {
@@ -1631,6 +1822,8 @@
             liveText.innerHTML = `✨ <strong>Đã thực hiện:</strong> ${actionBadge} ${prefix}<strong>${targetText}</strong>`;
             if (cancelBtn) cancelBtn.style.display = 'none';
             if (confirmBtn) confirmBtn.style.display = 'none';
+            this.updateActionCardsUi();
+            this.updateCommandPreview();
             setTimeout(() => {
               if (liveBar) liveBar.classList.remove('active');
             }, 3000);
@@ -1829,7 +2022,21 @@
       });
     }
 
-    // Nút [➤ Gửi] trên thanh Live Bar: gửi ngay khi nói xong / chốt lệnh đang chờ
+    // Hai thẻ ➕ Cộng / ➖ Trừ: bấm chọn trước, chỉ đọc tên bé + số điểm
+    const btnVoiceActionAdd = document.getElementById('btnVoiceActionAdd');
+    if (btnVoiceActionAdd) {
+      btnVoiceActionAdd.addEventListener('click', () => {
+        if (window.VoiceAssistant) window.VoiceAssistant.selectAction('add');
+      });
+    }
+    const btnVoiceActionSubtract = document.getElementById('btnVoiceActionSubtract');
+    if (btnVoiceActionSubtract) {
+      btnVoiceActionSubtract.addEventListener('click', () => {
+        if (window.VoiceAssistant) window.VoiceAssistant.selectAction('subtract');
+      });
+    }
+
+    // Nút [➤ Gửi] trên thanh Live Bar: chỉ bấm Gửi mới ngắt mic và thực thi lệnh
     const btnConfirmVoiceLive = document.getElementById('btnConfirmVoiceLive');
     if (btnConfirmVoiceLive) {
       btnConfirmVoiceLive.addEventListener('click', () => {
@@ -1862,7 +2069,7 @@
 
     // Nhấn phím Escape để hủy ngay lập tức câu lệnh đang nói hoặc đang đếm ngược
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && window.VoiceAssistant && (window.VoiceAssistant.isListening || window.VoiceAssistant.pendingExecutionCmd)) {
+      if (e.key === 'Escape' && window.VoiceAssistant && (window.VoiceAssistant.isListening || window.VoiceAssistant.pendingExecutionCmd || window.VoiceAssistant.cardSessionActive)) {
         window.VoiceAssistant.cancelCommand('Đã bấm phím Esc để hủy lệnh.');
       }
     });
