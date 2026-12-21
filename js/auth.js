@@ -114,8 +114,10 @@
     document.querySelectorAll('button,[onclick],input,select,textarea').forEach(function(el){
       if (el.closest('#auth-banner')) return;
       var sig = (el.getAttribute('onclick') || '') + ' ' + (el.id || '') + ' ' + (el.textContent || '');
-      var isWrite = WRITE_RE.test(sig) || (isParentPage && /gửi điểm|thả tim|quay|nhận quà|đổi bé/i.test(sig));
-      if (lock && isWrite) { el.disabled = true; el.style.opacity = '.45'; el.title = 'Chế độ chỉ xem'; }
+      // Chỉ xem: khoá MỌI nút tương tác, chỉ chừa nút xem/lọc/tìm kiếm
+      var isViewNav = /tất cả|tổ \d|thu gọn|xem chi tiết|thẻ linh thú|danh sách|cá nhân|thi đua|tìm|search|filter/i.test(sig) && !/điểm|sao|quà|xoá|sửa|thêm|reset/i.test(sig);
+      if (lock && !isViewNav) { el.disabled = true; el.style.opacity = '.45'; el.title = 'Chế độ chỉ xem'; el.style.pointerEvents = 'none'; }
+      else if (!lock && el.title === 'Chế độ chỉ xem') { el.disabled = false; el.style.opacity = ''; el.title = ''; el.style.pointerEvents = ''; }
     });
     if (isParentPage && Auth.hasParentAccess()) {
       document.querySelectorAll('button,[onclick]').forEach(function(el){
@@ -124,6 +126,16 @@
     }
   }
   // Không dùng MutationObserver: app tự vẽ lại liên tục sẽ gây vòng lặp treo trang.
+  document.addEventListener('click', function(e){
+    if (!Auth.ready) return;
+    var lock = Auth.isViewOnly() || (isParentPage && !Auth.hasParentAccess());
+    if (!lock) return;
+    var el = e.target.closest('button,[onclick],input,select,textarea,a');
+    if (!el || el.closest('#auth-banner')) return;
+    var sig = (el.getAttribute('onclick') || '') + ' ' + (el.id || '') + ' ' + (el.textContent || '');
+    if (/tất cả|tổ \d|thu gọn|xem chi tiết|thẻ linh thú|danh sách|cá nhân|thi đua/i.test(sig) && !/điểm|sao|quà|xoá|sửa|thêm|reset/i.test(sig)) return;
+    e.preventDefault(); e.stopPropagation();
+  }, true);
   setInterval(function(){ if(Auth.ready) applyUi(); }, 4000);
 
   function randToken(){ var a=new Uint8Array(24); crypto.getRandomValues(a); return Array.from(a).map(function(b){return b.toString(16).padStart(2,'0');}).join(''); }
