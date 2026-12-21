@@ -75,14 +75,22 @@
   }
 
   var WRITE_RE = /(addPoints|subtract|delete|remove|reset|import|clearAll|save|claim|spin|toggleGift|updateStudent|setSleeping|wakeUp|water|voice|soibai|submitHomework|addParentLike|setMilestone|finishAndReset|registerClass|syncToServer)/i;
+  var _applying=false, _lastSig='';
   function applyUi() {
-    if (!document.body) return;
+    if (!document.body || _applying) return;
+    var sig=[Auth.ready,Auth.isTeacher,Auth.enforced,Auth.hasParentAccess()].join('|');
+    _applying=true;
+    try { applyUiInner(sig); } finally { _applying=false; }
+  }
+  function applyUiInner(sig) {
     var banner = document.getElementById('auth-banner');
     if (!banner) {
       banner = document.createElement('div'); banner.id = 'auth-banner';
       banner.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:99999;background:#1e3a5f;color:#fff;padding:8px 12px;font:14px system-ui;display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap';
       document.body.appendChild(banner); document.body.style.paddingTop = '44px';
     }
+    if (_lastSig===sig && banner.innerHTML) { /* banner unchanged, still lock new buttons below */ }
+    else { _lastSig=sig;
     if (isParentPage) {
       banner.innerHTML = Auth.hasParentAccess()
         ? '🔒 Phụ huynh: bạn chỉ tương tác được trên tên con mình. Gửi xong cô sẽ ghi nhận khi mở app.'
@@ -101,6 +109,7 @@
     } else {
       banner.innerHTML = '⚠️ Giai đoạn chuyển tiếp: phân quyền chưa bật (chưa có tài khoản giáo viên trong Firebase). Xem HUONG_DAN_PHAN_QUYEN.md để bật.';
     }
+    }
     var lock = Auth.isViewOnly() || (isParentPage && !Auth.hasParentAccess());
     document.querySelectorAll('button,[onclick],input,select,textarea').forEach(function(el){
       if (el.closest('#auth-banner')) return;
@@ -114,7 +123,8 @@
       });
     }
   }
-  new MutationObserver(function(){ if (Auth.ready) applyUi(); }).observe(document.documentElement, { childList: true, subtree: true });
+  var _obsTimer=null;
+  new MutationObserver(function(muts){ if(!Auth.ready||_applying) return; var relevant=muts.some(function(m){ return !(m.target.closest&&m.target.closest('#auth-banner')); }); if(!relevant) return; clearTimeout(_obsTimer); _obsTimer=setTimeout(applyUi,300); }).observe(document.documentElement, { childList: true, subtree: true });
 
   function randToken(){ var a=new Uint8Array(24); crypto.getRandomValues(a); return Array.from(a).map(function(b){return b.toString(16).padStart(2,'0');}).join(''); }
   function showTokenManager() {
