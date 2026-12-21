@@ -1660,8 +1660,8 @@ TRẢ VỀ DUY NHẤT ĐỊNH DẠNG JSON:
       }
     }
 
-    // 2. Đồng bộ lên Firebase Đám Mây nếu có kết nối
-    if (window.FirebaseSync && window.FirebaseSync.isInitialized) {
+    // 2. Đồng bộ lên Firebase Đám Mây nếu có kết nối (chỉ giáo viên đã đăng nhập)
+    if (window.FirebaseSync && window.FirebaseSync.isInitialized && (!window.AppAuth || AppAuth.canWriteTeacher())) {
       try {
         const ref = (typeof window.FirebaseSync.getClassRef === 'function')
           ? window.FirebaseSync.getClassRef()

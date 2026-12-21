@@ -4,6 +4,7 @@
 (function() {
   const FIREBASE_CONFIG_KEY = 'lop_hoc_firebase_config';
 
+  function canWriteTeacher(){ return !window.AppAuth || AppAuth.canWriteTeacher(); }
   const FirebaseSync = {
     app: null,
     db: null,
@@ -128,6 +129,7 @@
 
     // Đảm bảo dữ liệu lớp học có sẵn trên Firebase khi mới kết nối lần đầu
     async ensureInitialData(localData) {
+      if (!canWriteTeacher()) { console.warn('Chế độ chỉ xem: chặn ghi Firebase.'); return false; }
       if (!this.isInitialized || !this.db || !localData || !localData.students) return false;
       try {
         const ref = this.getClassRef();
@@ -207,6 +209,7 @@
 
     // Đẩy toàn bộ dữ liệu lớp học lên Firebase
     async setClassData(data) {
+      if (!canWriteTeacher()) { console.warn('Chế độ chỉ xem: chặn ghi Firebase.'); return false; }
       if (!this.isInitialized || !this.db) return false;
       if (!data || !data.students || data.students.length === 0) return false;
 
@@ -232,6 +235,7 @@
 
     // Cập nhật tổ cho học sinh trực tiếp lên Firebase (hỗ trợ cả Array và Object trên Firebase, giữ groupUpdatedAt)
     async updateStudentGroup(studentId, newGroupId, groupUpdatedAt = Date.now()) {
+      if (!canWriteTeacher()) { console.warn('Chế độ chỉ xem: chặn ghi Firebase.'); return false; }
       if (!this.isInitialized || !this.db) return false;
       const newG = parseInt(newGroupId, 10) || 1;
       try {
@@ -262,6 +266,7 @@
 
     // Phụ huynh nộp điểm bài tập về nhà trực tiếp lên Firebase 24/24
     async submitHomework(studentId, { readingCount, writingStars, choresDone, stickerCount = 0, dateStr }) {
+      if (!canWriteTeacher()) { console.warn('Chế độ chỉ xem: chặn ghi Firebase.'); return false; }
       if (!this.isInitialized || !this.db) throw new Error('Firebase chưa kết nối');
 
       const ref = this.getClassRef();
@@ -280,13 +285,16 @@
       const student = classData.students[studentIndex];
       const validDate = dateStr || new Date().toISOString().split('T')[0];
 
-      const rCount = Math.max(0, parseInt(readingCount, 10) || 0);
+      const caps = (window.AppAuth && AppAuth.CAPS) || {readingPerSubmit:5,writingPerSubmit:10,stickerPerSubmit:2,homeworkStarsPerDay:30};
+      const rCount = Math.min(caps.readingPerSubmit, Math.max(0, parseInt(readingCount, 10) || 0));
       const rStars = rCount * 1;
-      const wStars = Math.max(0, parseInt(writingStars, 10) || 0);
+      const wStars = Math.min(caps.writingPerSubmit, Math.max(0, parseInt(writingStars, 10) || 0));
       const cStars = choresDone ? 5 : 0;
-      const sCount = Math.max(0, parseInt(stickerCount, 10) || 0);
+      const sCount = Math.min(caps.stickerPerSubmit, Math.max(0, parseInt(stickerCount, 10) || 0));
       const sStars = sCount * 5;
-      const pointsEarned = rStars + wStars + cStars + sStars;
+      let pointsEarned = rStars + wStars + cStars + sStars;
+      const prevDayStars = (student.homeworkRecords && student.homeworkRecords[validDate] && student.homeworkRecords[validDate].totalStars) || 0;
+      pointsEarned = Math.max(0, Math.min(pointsEarned, caps.homeworkStarsPerDay - prevDayStars));
 
       if (!student.homeworkRecords) student.homeworkRecords = {};
       const prevRecord = student.homeworkRecords[validDate] || { totalStars: 0 };
@@ -351,6 +359,7 @@
 
     // Nhận quà nở trứng trực tiếp trên Firebase (Tối đa 2 lượt) & Tự động hoàn về 0
     async claimStudentGift(studentId, gift, source = 'teacher', milestone = 100) {
+      if (!canWriteTeacher()) { console.warn('Chế độ chỉ xem: chặn ghi Firebase.'); return false; }
       if (!this.isInitialized || !this.db) throw new Error('Firebase chưa kết nối');
 
       const ref = this.getClassRef();
@@ -499,6 +508,7 @@
 
     // Lưu lựa chọn mốc 100⭐ (Quay quà hoàn về 0) hoặc mốc 200⭐ (Cộng dồn tiếp tục)
     async setMilestoneChoice(studentId, choice, milestone = 100) {
+      if (!canWriteTeacher()) { console.warn('Chế độ chỉ xem: chặn ghi Firebase.'); return false; }
       if (!this.isInitialized || !this.db) return false;
       try {
         const ref = this.getClassRef();
@@ -524,6 +534,7 @@
 
     // Hoàn tất mở quà & reset trứng về 0 ⭐ bắt đầu chu kỳ mới (Lưu bảng tổng hợp quà)
     async finishAndResetStudentCycle(studentId) {
+      if (!canWriteTeacher()) { console.warn('Chế độ chỉ xem: chặn ghi Firebase.'); return false; }
       if (!this.isInitialized || !this.db) throw new Error('Firebase chưa kết nối');
 
       const ref = this.getClassRef();
@@ -579,6 +590,7 @@
 
     // Đánh dấu đã trao quà cho học sinh
     async toggleGiftDelivered(summaryId) {
+      if (!canWriteTeacher()) { console.warn('Chế độ chỉ xem: chặn ghi Firebase.'); return false; }
       if (!this.isInitialized || !this.db) return false;
       try {
         const ref = this.getClassRef();
@@ -602,6 +614,7 @@
 
     // Cập nhật quà tặng cài đặt lên Firebase (Mốc 100⭐ và 200⭐)
     async saveGiftItems(items, items200) {
+      if (!canWriteTeacher()) { console.warn('Chế độ chỉ xem: chặn ghi Firebase.'); return false; }
       if (!this.isInitialized || !this.db) return false;
       try {
         if (items) await this.getClassRef('giftItems').set(items);
@@ -611,6 +624,60 @@
       } catch (e) {
         console.error('Lỗi lưu danh sách quà Firebase:', e);
         return false;
+      }
+    }
+    ,
+    // Phụ huynh gửi yêu cầu vào hộp thư riêng theo mã (không ghi thẳng classData)
+    async submitParentRequest(type, payload) {
+      if (!this.isInitialized || !this.db) throw new Error('Firebase chưa kết nối');
+      if (!window.AppAuth || !AppAuth.hasParentAccess()) throw new Error('Bố mẹ xin cô link riêng của bé để tương tác nhé!');
+      const req = { type, studentId: AppAuth.parentStudentId, classId: this.getClassId(), payload, createdAt: Date.now(), status: 'pending' };
+      const err = AppAuth.validateParentRequest(req);
+      if (err) throw new Error(err);
+      const ref = this.db.ref('inbox/' + AppAuth.parentToken).push();
+      await ref.set(req);
+      return { status: 'queued', message: 'Đã gửi, cô sẽ ghi nhận khi mở app ạ!' };
+    },
+    _inboxListening: false, _inboxBusy: false,
+    startInboxListener() {
+      if (this._inboxListening || !this.isInitialized) return;
+      this._inboxListening = true;
+      this.db.ref('inbox').on('value', async snap => {
+        const all = snap.val() || {};
+        let count = 0; Object.values(all).forEach(v => count += Object.keys(v || {}).length);
+        const el = document.getElementById('auth-inbox-count'); if (el) el.textContent = count ? '(' + count + ')' : '';
+        if (this._inboxBusy || !count) return;
+        this._inboxBusy = true;
+        try { await this.processInbox(all); } finally { this._inboxBusy = false; }
+      });
+    },
+    async processInbox(all) {
+      const tokensSnap = await this.db.ref('accessTokens').once('value');
+      const tokens = tokensSnap.val() || {};
+      for (const [token, reqs] of Object.entries(all || {})) {
+        const info = tokens[token];
+        for (const [reqId, req] of Object.entries(reqs || {})) {
+          const ref = this.db.ref('inbox/' + token + '/' + reqId);
+          // Chống xử lý trùng: chỉ máy nào đổi được status pending->processing mới xử lý
+          const claim = await ref.child('status').transaction(cur => cur === 'pending' ? 'processing' : undefined);
+          if (!claim.committed) continue;
+          try {
+            if (!info || !info.active || info.studentId !== req.studentId) throw new Error('Mã không hợp lệ');
+            const err = window.AppAuth && AppAuth.validateParentRequest(req);
+            if (err) throw new Error(err);
+            if (req.type === 'homework') await this.submitHomework(req.studentId, req.payload);
+            else if (req.type === 'gift') await this.claimStudentGift(req.studentId, req.payload.gift, 'parent', req.payload.milestone || 100);
+            else if (req.type === 'milestone') await this.setMilestoneChoice(req.studentId, req.payload.choice, req.payload.milestone || 100);
+            else if (req.type === 'like') {
+              const classRef = this.getClassRef(); const snap = await classRef.once('value'); const data = snap.val();
+              const st = data && data.students && data.students.find(x => x.id === req.studentId);
+              if (st) { const today = new Date().toISOString().split('T')[0];
+                if (st.parentLikeDate !== today) { st.parentLikeDate = today; st.parentLikesToday = 0; }
+                if ((st.parentLikesToday || 0) < ((window.AppAuth && AppAuth.CAPS.likesPerDay) || 20)) { st.likes = (st.likes || 0) + 1; st.parentLikesToday++; data.lastUpdated = Date.now(); await classRef.set(data); } }
+            }
+            await ref.remove();
+          } catch (e) { console.warn('Yêu cầu phụ huynh bị từ chối:', e.message); await ref.remove(); }
+        }
       }
     }
   };

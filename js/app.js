@@ -2190,7 +2190,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     const classIdParam = StorageManager.getClassId();
-    const parentUrl = `${baseUrl}/parent.html?class=${encodeURIComponent(classIdParam)}&id=${student.id}`;
+    const parentUrl = `${baseUrl}/parent.html?class=${encodeURIComponent(classIdParam)}&id=${student.id}`; // link cũ chỉ để xem; link tương tác riêng lấy ở nút 🔑 Mã phụ huynh (có #k=...)
 
     const linkInput = document.getElementById('parentLinkInput');
     const linkAnchor = document.getElementById('parentLinkAnchor');

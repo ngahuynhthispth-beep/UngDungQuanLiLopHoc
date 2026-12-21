@@ -570,6 +570,16 @@ const server = http.createServer((req, res) => {
 
   const parsedUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   let pathname = decodeURIComponent(parsedUrl.pathname);
+  // Phân quyền: mọi API ghi của server cục bộ bị vô hiệu hoá mặc định (không để cửa vòng qua Firebase rules).
+  // Chỉ bật lại khi đặt biến môi trường TEACHER_API_KEY và gửi header x-teacher-key khớp.
+  if (pathname.startsWith('/api/') && req.method !== 'GET') {
+    const key = process.env.TEACHER_API_KEY;
+    if (!key || req.headers['x-teacher-key'] !== key) {
+      res.writeHead(403, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'API ghi đã khoá. Dùng app giáo viên đã đăng nhập Firebase.' }));
+      return;
+    }
+  }
   const reqClassId = sanitizeClassId(parsedUrl.searchParams.get('class') || parsedUrl.searchParams.get('lop') || '1/8');
   liveClassData = getClassData(reqClassId);
 

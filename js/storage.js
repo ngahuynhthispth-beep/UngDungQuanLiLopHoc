@@ -124,6 +124,7 @@ const StorageManager = {
       localStorage.setItem('magic_zoo_classes_registry', JSON.stringify(list.filter(x => !x.isPrimary)));
 
       // Đồng bộ registry lên Firebase nếu có kết nối
+      if (window.AppAuth && !AppAuth.canWriteTeacher()) return;
       if (window.FirebaseSync && window.FirebaseSync.isInitialized && window.FirebaseSync.db) {
         const safeKey = String(classId).replace(/\//g, '-').replace(/[^a-zA-Z0-9_-]/g, '');
         window.FirebaseSync.db.ref('classes_registry/' + safeKey).set({
@@ -347,13 +348,9 @@ const StorageManager = {
       console.error('Error saving data:', e);
     }
 
-    // Try background sync with server if available
+    if (window.AppAuth && !AppAuth.canWriteTeacher()) return; // chỉ xem/phụ huynh: không ghi server/Firebase/registry
     this.syncToServer(data);
-
-    // Tự động đăng ký lớp vào danh mục hệ thống
     this.registerClass(data.classId, data.className, (data.students || []).length);
-
-    // Đồng bộ lên Google Firebase Đám Mây (nếu có kết nối)
     if (window.FirebaseSync && window.FirebaseSync.isInitialized) {
       window.FirebaseSync.setClassData(data);
     }
@@ -619,6 +616,11 @@ const StorageManager = {
   },
 
   addParentLike(studentId) {
+    if (window.AppAuth && AppAuth.isParentPage) {
+      if (!AppAuth.hasParentAccess() || studentId !== AppAuth.parentStudentId) { alert('Bố mẹ xin cô link riêng của bé để thả tim nhé!'); return null; }
+      FirebaseSync.submitParentRequest('like', {}).then(() => alert('Đã gửi tim 💖 Cô sẽ ghi nhận khi mở app ạ!')).catch(e => alert(e.message));
+      const st = this.loadData().students.find(x => x.id === studentId); return st ? (st.likes || 0) + 1 : null;
+    }
     const data = this.loadData();
     const student = data.students.find(s => s.id === studentId);
     if (!student) return null;
@@ -792,6 +794,14 @@ const StorageManager = {
   },
 
   async submitHomework(studentId, { readingCount, writingStars, choresDone, stickerCount = 0, dateStr }) {
+    if (window.AppAuth && AppAuth.isParentPage) {
+      if (!AppAuth.hasParentAccess() || studentId !== AppAuth.parentStudentId) throw new Error('Bố mẹ xin cô link riêng của bé để nộp điểm nhé!');
+      const caps = AppAuth.CAPS;
+      const payload = { readingCount: Math.min(caps.readingPerSubmit, Math.max(0, parseInt(readingCount,10)||0)), writingStars: Math.min(caps.writingPerSubmit, Math.max(0, parseInt(writingStars,10)||0)), choresDone: !!choresDone, stickerCount: Math.min(caps.stickerPerSubmit, Math.max(0, parseInt(stickerCount,10)||0)), dateStr: dateStr || this.getTodayDateString() };
+      await FirebaseSync.submitParentRequest('homework', payload);
+      const st = this.loadData().students.find(x => x.id === studentId);
+      return { status: 'queued', student: st, diff: 0, message: 'Đã gửi, cô sẽ ghi nhận khi mở app ạ!' };
+    }
     const validDate = dateStr || this.getTodayDateString();
     const rCount = Math.max(0, parseInt(readingCount, 10) || 0);
     const rStars = rCount * 1;
@@ -988,6 +998,7 @@ const StorageManager = {
   },
 
   async saveGiftItems(items, milestone = 100) {
+    if (window.AppAuth && !AppAuth.canWriteTeacher()) return;
     const data = this.loadData();
     if (Number(milestone) === 200) {
       data.giftItems200 = items;
@@ -1018,6 +1029,13 @@ const StorageManager = {
 
   // Lưu lịch sử nhận quà của học sinh (Tối đa 2 lượt) & Tự động hoàn về 0
   async claimStudentGift(studentId, gift, source = 'teacher', milestone = 100) {
+    if (source === 'parent' && window.AppAuth && AppAuth.isParentPage) {
+      if (!AppAuth.hasParentAccess() || studentId !== AppAuth.parentStudentId) throw new Error('Bố mẹ xin cô link riêng của bé để quay quà nhé!');
+      await FirebaseSync.submitParentRequest('gift', { gift: { name: gift.name, icon: gift.icon || '🎁' }, milestone });
+      alert('Đã gửi yêu cầu nhận quà 🎁 Cô sẽ ghi nhận khi mở app ạ!');
+      return this.loadData().students.find(x => x.id === studentId);
+    }
+    if (window.AppAuth && !AppAuth.canWriteTeacher()) throw new Error('Chế độ chỉ xem');
     if (window.location.protocol.startsWith('http')) {
       try {
         const classId = this.getClassId();
@@ -1201,6 +1219,11 @@ const StorageManager = {
   },
 
   async setMilestoneChoice(studentId, choice, milestone = 100) {
+    if (window.AppAuth && AppAuth.isParentPage) {
+      if (!AppAuth.hasParentAccess() || studentId !== AppAuth.parentStudentId) throw new Error('Bố mẹ xin cô link riêng của bé nhé!');
+      await FirebaseSync.submitParentRequest('milestone', { choice, milestone });
+      return this.loadData().students.find(x => x.id === studentId);
+    }
     if (window.FirebaseSync && window.FirebaseSync.isInitialized) {
       try {
         await window.FirebaseSync.setMilestoneChoice(studentId, choice, milestone);
@@ -1231,6 +1254,7 @@ const StorageManager = {
 
   // Hoàn tất mở quà & reset trứng về 0 ⭐ bắt đầu chu kỳ mới (Lưu bảng tổng hợp quà)
   async finishAndResetStudentCycle(studentId) {
+    if (window.AppAuth && !AppAuth.canWriteTeacher()) return;
     // 1. Firebase nếu có
     if (window.FirebaseSync && window.FirebaseSync.isInitialized) {
       try {
@@ -1319,6 +1343,7 @@ const StorageManager = {
 
   // Đánh dấu đã trao quà cho học sinh
   async toggleGiftDelivery(summaryId) {
+    if (window.AppAuth && !AppAuth.canWriteTeacher()) return;
     if (window.FirebaseSync && window.FirebaseSync.isInitialized) {
       window.FirebaseSync.toggleGiftDelivered(summaryId);
     }

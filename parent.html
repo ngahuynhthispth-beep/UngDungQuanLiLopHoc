@@ -1141,8 +1141,10 @@
 
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-database-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
   <script src="js/firebase-config.js?v=20261128_v1"></script>
   <script src="js/firebase-sync.js?v=20261128_v1"></script>
+  <script src="js/auth.js?v=20261221_phanquyen"></script>
   <script src="js/audio.js?v=20261128_v1"></script>
   <script src="js/egg-evolution.js?v=20261128_v1"></script>
   <script src="js/initial-data.js?v=20261128_v1"></script>
@@ -1163,11 +1165,11 @@
       let hasInitialHomeworkLoaded = false;
 
       const urlParams = new URLSearchParams(window.location.search);
-      let currentId = urlParams.get('id');
+      let currentId = (window.AppAuth && AppAuth.hasParentAccess() && AppAuth.parentStudentId) ? AppAuth.parentStudentId : urlParams.get('id');
       const savedChildId = localStorage.getItem('parent_portal_my_child_id');
 
       // State cho bộ chọn & tìm kiếm học sinh
-      let isChildPickerOpen = (!currentId && !savedChildId); // Tự mở nếu chưa từng chọn bé nào
+      let isChildPickerOpen = !(window.AppAuth && AppAuth.hasParentAccess()) && (!currentId && !savedChildId); // Tự mở nếu chưa từng chọn bé nào
       let currentChildSearchQuery = '';
       let selectedGroupFilter = 'all';
 
@@ -1228,6 +1230,7 @@
 
       // Chọn học sinh và lưu lại
       function selectStudent(sid) {
+        if (window.AppAuth && AppAuth.hasParentAccess() && sid !== AppAuth.parentStudentId) { alert('Link riêng này chỉ tương tác được trên tên con mình ạ.'); return; }
         if (!sid || sid === currentId) return;
         currentId = sid;
         localStorage.setItem('parent_portal_my_child_id', currentId);
@@ -1428,7 +1431,9 @@
       }
 
       // Xử lý nút Đổi bé / Thu gọn
+      if (window.AppAuth && AppAuth.hasParentAccess()) { btnChangeChild.style.display = 'none'; childDropdownWrapper.style.display = 'none'; }
       btnChangeChild.addEventListener('click', () => {
+        if (window.AppAuth && AppAuth.hasParentAccess()) return;
         isChildPickerOpen = !isChildPickerOpen;
         childDropdownWrapper.style.display = isChildPickerOpen ? 'block' : 'none';
         btnChangeChild.textContent = isChildPickerOpen ? 'Thu gọn ▲' : 'Đổi bé ▾';
