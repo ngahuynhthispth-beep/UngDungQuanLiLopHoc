@@ -33,6 +33,92 @@
     return s;
   }
 
+
+  // ===== So khớp mờ tên học sinh (máy nghe nhầm tên thành từ khác) =====
+  // Chuẩn hóa một tiếng về dạng âm gần: bỏ dấu thanh, gộp âm đầu dễ nhầm
+  // (c/k/q/kh, g/gh, ng/ngh, d/gi/r, s/x, ch/tr, l/n, ph/f, th/t, v/d),
+  // gộp âm cuối dễ nhầm (m/n/ng/nh, c/t/p/ch) và vần gần giống.
+  function phoneticSyllable(word) {
+    let w = removeVietnameseTones(word || '').replace(/[^a-z]/g, '').replace(/y/g, 'i');
+    if (!w) return '';
+    const initials = [
+      [/^ngh/, 'ng'], [/^ng/, 'ng'], [/^kh/, 'c'], [/^qu/, 'c'], [/^[ckq]/, 'c'],
+      [/^gh/, 'g'], [/^gi/, 'd'], [/^[dr]/, 'd'], [/^v/, 'd'],
+      [/^[sx]/, 's'], [/^(?:ch|tr)/, 'ch'], [/^[ln]/, 'n'], [/^ph/, 'f'], [/^th/, 't']
+    ];
+    for (const [re, rep] of initials) { if (re.test(w)) { w = w.replace(re, rep); break; } }
+    // Âm cuối dễ nhầm khi nghe
+    w = w.replace(/(?:nh|ng|m|n)$/, 'n').replace(/(?:ch|c|t|p)$/, 't');
+    // Vần gần giống
+    w = w.replace(/uo/g, 'o').replace(/ie/g, 'e').replace(/ia/g, 'a')
+         .replace(/ai$/, 'a').replace(/ay$/, 'a').replace(/ao$/, 'o')
+         .replace(/au$/, 'o').replace(/eo$/, 'o').replace(/iu$/, 'u')
+         .replace(/ui$/, 'u').replace(/oi$/, 'o').replace(/ei$/, 'e');
+    return w;
+  }
+
+  function levenshtein(a, b) {
+    const m = a.length, n = b.length;
+    if (!m) return n; if (!n) return m;
+    let prev = Array.from({ length: n + 1 }, (_, j) => j);
+    for (let i = 1; i <= m; i++) {
+      const cur = [i];
+      for (let j = 1; j <= n; j++) {
+        cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      }
+      prev = cur;
+    }
+    return prev[n];
+  }
+
+  // Điểm giống nhau 0..1 giữa tiếng nghe được và tiếng trong tên thật
+  function syllableScore(heard, real) {
+    const h = phoneticSyllable(heard), r = phoneticSyllable(real);
+    if (!h || !r) return 0;
+    if (h === r) return 1;
+    const dist = levenshtein(h, r);
+    let score = 1 - dist / Math.max(h.length, r.length);
+    if (h[0] === r[0]) score += 0.08; // cùng âm đầu (sau chuẩn hóa) đáng tin hơn
+    return Math.max(0, Math.min(1, score));
+  }
+
+  // Điểm khớp đoạn chữ nghe được với một tên học sinh:
+  // thử tên đầy đủ, 2 tiếng cuối, tên chính (tiếng cuối), họ+tên chính.
+  function studentNameScore(heardWords, studentName) {
+    const nameWords = removeVietnameseTones(studentName || '').split(/\s+/).filter(Boolean);
+    if (!heardWords.length || !nameWords.length) return 0;
+    const variants = [nameWords];
+    if (nameWords.length >= 3) variants.push(nameWords.slice(-2));
+    if (nameWords.length >= 2) variants.push([nameWords[0], nameWords[nameWords.length - 1]]);
+    variants.push([nameWords[nameWords.length - 1]]);
+    let best = 0;
+    for (const variant of variants) {
+      // Căn đoạn nghe với variant theo tiếng cuối (tên chính quan trọng nhất)
+      const pairs = [];
+      for (let i = 1; i <= Math.min(heardWords.length, variant.length); i++) {
+        pairs.push([heardWords[heardWords.length - i], variant[variant.length - i]]);
+      }
+      if (!pairs.length) continue;
+      let sum = 0, lastScore = 0;
+      pairs.forEach(([h, r], idx) => {
+        const sc = syllableScore(h, r);
+        sum += sc * (idx === 0 ? 2 : 1); // tiếng cuối (tên chính) nặng gấp đôi
+        if (idx === 0) lastScore = sc;
+      });
+      let score = sum / (pairs.length + 1);
+      // Chỉ đọc tên chính mà trùng nhiều bé thì điểm bị trừ ở bước xếp hạng bên ngoài
+      if (variant.length === 1 && heardWords.length === 1) score = Math.min(score, 0.92);
+      // Nghe đủ 2-3 tiếng mà chỉ khớp tiếng cuối: không được ngang điểm khớp cả tên
+      if (variant.length < heardWords.length) score = Math.min(score, 0.8);
+      if (variant.length === nameWords.length && heardWords.length >= variant.length && lastScore >= 0.99) score = Math.max(score, 0.97);
+      if (lastScore < 0.5) score *= 0.7;
+      // Đoạn nghe dài hơn tên nhiều khả năng chứa từ thừa/lí do
+      if (heardWords.length > variant.length + 1) score *= 0.92;
+      if (score > best) best = score;
+    }
+    return best;
+  }
+
   function escapeHtml(str) {
     return String(str || '')
       .replace(/&/g, '&amp;')
@@ -133,6 +219,8 @@
       this.cardSessionActive = false; // phiên nghe theo thẻ đang mở (kể cả lúc tạm dừng để sửa từ)
       this.isEditingWord = false;
       this.normalizeTranscript = normalizeTranscript;
+      this.nameOverrideId = null; // bé cô bấm đổi khi có 2 bé tên gần nhau
+      this.nameOverrideText = '';
 
       this.loadVoices();
       if (this.synth && this.synth.onvoiceschanged !== undefined) {
@@ -467,7 +555,21 @@
       }
       const defaultNote = (!cmd || !cmd.pointsExplicit)
         ? ` <span class="voice-preview-default">(mặc định ${points} ⭐ vì chưa đọc số điểm)</span>` : '';
-      previewEl.innerHTML = `${badge} ${targetHtml}${defaultNote}`;
+      const reasonNote = (cmd && cmd.naturalReason)
+        ? ` <span class="voice-preview-reason">lí do: ${escapeHtml(cmd.naturalReason)}</span>` : '';
+      // Hai bé tên gần nhau cùng khớp cao: hiện nút đổi nhanh sang bé kia
+      let swapHtml = '';
+      if (cmd && cmd.nameCandidates && cmd.nameCandidates.length >= 2 && cmd.students && cmd.students.length === 1) {
+        const top = cmd.nameCandidates[0], second = cmd.nameCandidates[1];
+        const current = cmd.students[0];
+        const other = (second.student.id === current.id) ? top : second;
+        if (other && other.score >= 0.62 && Math.abs(top.score - second.score) <= 0.06) {
+          swapHtml = ` <button type="button" class="voice-preview-swap" data-swap-student="${escapeHtml(other.student.id)}" title="Đổi sang bé này">⇄ ${escapeHtml(other.student.name)}?</button>`;
+        }
+      }
+      previewEl.innerHTML = `${badge} ${targetHtml}${defaultNote}${reasonNote}${swapHtml}`;
+      const swapBtn = previewEl.querySelector('[data-swap-student]');
+      if (swapBtn) swapBtn.addEventListener('click', () => this.swapPreviewStudent(swapBtn.dataset.swapStudent));
       previewEl.style.display = 'flex';
     }
 
@@ -546,6 +648,8 @@
         // Mở phiên thẻ: mặc định Cộng, cô bấm thẻ Trừ nếu muốn trừ, chỉ đọc tên bé + số điểm
         this.selectedAction = 'add';
         this.cardSessionActive = true;
+        this.nameOverrideId = null;
+        this.nameOverrideText = '';
         this.isEditingWord = false;
         this.currentInterimText = '';
         this.sessionPrefixText = '';
@@ -1139,6 +1243,26 @@
 
       // 3. Tìm danh sách học sinh khớp trong câu nói trước (để loại trừ tên học sinh trước khi trích xuất số điểm & lý do)
       let matchedStudents = (isClassWide || targetGroupId) ? [] : this.findAllStudentMatches(clean, students);
+      let nameCandidates = [];
+      if (!matchedStudents.length && !isClassWide && !targetGroupId) {
+        // Cấu trúc cố định [thẻ] + tên + điểm + lí do: truy tìm mờ đoạn tên trước số điểm
+        const fuzzy = this.fuzzyFindStudents(clean, students);
+        matchedStudents = fuzzy.students;
+        nameCandidates = fuzzy.candidates;
+        // Cô đã bấm đổi bé ở preview cho đúng câu này thì dùng bé cô chọn
+        if (this.nameOverrideId && this.nameOverrideText === (raw || '').trim()) {
+          const chosen = (students || []).find(st => st.id === this.nameOverrideId);
+          if (chosen) matchedStudents = [chosen];
+        }
+      } else if (matchedStudents.length === 1 && !isClassWide && !targetGroupId) {
+        // Khớp đúng 1 bé nhưng có bé tên gần giống: vẫn đưa ứng viên để preview cho đổi nhanh
+        const fuzzy = this.fuzzyFindStudents(clean, students);
+        nameCandidates = fuzzy.candidates;
+        if (this.nameOverrideId && this.nameOverrideText === (raw || '').trim()) {
+          const chosen = (students || []).find(st => st.id === this.nameOverrideId);
+          if (chosen) matchedStudents = [chosen];
+        }
+      }
 
       // Nếu không tìm thấy tên học sinh trong câu nói, nhưng đang mở bảng Khen thưởng của 1 học sinh cụ thể
       if (matchedStudents.length === 0 && !isClassWide && !targetGroupId) {
@@ -1244,6 +1368,11 @@
             }
           });
         }
+        // Bỏ đoạn tên nghe được (trước số điểm) khỏi lí do, kể cả khi nghe sai thành từ khác
+        if (matchedStudents.length && pointsExplicit) {
+          const segMatch = remnant.match(/^(.+?)(?=\s+\d+\s*(?:điểm|sao|star)?\b)/iu);
+          if (segMatch && segMatch[1].trim().split(/\s+/).length <= 5) remnant = remnant.slice(segMatch[1].length);
+        }
         remnant = remnant.replace(/\b\d+\s*(?:điểm|sao|star|d|p)?\b/giu, '');
         remnant = remnant.replace(/^(?:điểm|sao|star)\s+/iu, '');
         remnant = remnant
@@ -1293,8 +1422,9 @@
         pointsExplicit,
         reason,
         naturalReason,
-        student,
-        students: matchedStudents
+        student: matchedStudents.length ? matchedStudents[0] : student,
+        students: matchedStudents,
+        nameCandidates
       };
     }
 
@@ -1368,6 +1498,67 @@
 
       matchedWithIndex.sort((a, b) => a.index - b.index);
       return matchedWithIndex.map(m => m.student);
+    }
+
+
+    // Truy tìm tên HS theo cấu trúc cố định: [thẻ] + tên HS + số điểm + lí do.
+    // Đoạn tên = chữ nằm trước số điểm (hoặc trước vì/do/tại); so khớp mờ với danh sách lớp.
+    fuzzyFindStudents(clean, students) {
+      if (!clean || !students || !students.length) return { students: [], candidates: [] };
+      let tokens = clean.split(/\s+/).filter(Boolean);
+      // Bỏ động từ/hư từ mở đầu nếu cô lỡ nói
+      const leadSkip = ['cong','coc','tru','khen','thuong','tang','them','bot','phat','cho','ban','be','em','hoc','sinh','co','thay'];
+      while (tokens.length && leadSkip.includes(tokens[0])) tokens.shift();
+      // Cắt tại số điểm: chữ số, hoặc số bằng chữ kèm điểm/sao, hoặc vì/do/tại (lí do)
+      const numWords = ['mot','hai','ba','bon','nam','sau','bay','tam','chin','muoi','muoi lam','hai muoi'];
+      let cut = tokens.length;
+      for (let i = 0; i < tokens.length; i++) {
+        const t = tokens[i];
+        if (/^\d+$/.test(t) || t === 'diem' || t === 'sao') { cut = i; break; }
+        if (['vi','do','tai','nho'].includes(t) && i > 0) { cut = i; break; }
+        if (numWords.includes(t) && (tokens[i + 1] === 'diem' || tokens[i + 1] === 'sao')) { cut = i; break; }
+        if (t === 'muoi' && ['lam','diem','sao'].includes(tokens[i + 1] || '')) { cut = i; break; }
+      }
+      let nameTokens = tokens.slice(0, cut).filter(t => !['va','voi'].includes(t) || false);
+      // Nhiều bé: tách theo 'va' trong đoạn tên gốc
+      const rawNamePart = tokens.slice(0, cut);
+      const chunks = [[]];
+      rawNamePart.forEach(t => { if (t === 'va') chunks.push([]); else chunks[chunks.length - 1].push(t); });
+      const nameChunks = chunks.filter(c => c.length);
+      if (!nameChunks.length) return { students: [], candidates: [] };
+
+      const matched = [];
+      let topCandidates = [];
+      for (const chunk of nameChunks) {
+        // Thử cả đoạn, và các đoạn con 1-3 tiếng cuối (bỏ từ thừa ở đầu)
+        const tries = [];
+        for (let len = Math.min(3, chunk.length); len >= 1; len--) tries.push(chunk.slice(-len));
+        if (chunk.length > 3) tries.push(chunk);
+        let ranked = [];
+        for (const st of students) {
+          let best = 0;
+          for (const tr of tries) best = Math.max(best, studentNameScore(tr, st.name) * (tr.length < chunk.length ? 0.85 : 1));
+          // Tên chính trùng nhiều bé mà chỉ nghe 1 tiếng: trừ điểm để hiện lựa chọn đổi
+          const lastWord = removeVietnameseTones(st.name).split(' ').pop();
+          const sameLast = students.filter(o => removeVietnameseTones(o.name).split(' ').pop() === lastWord).length;
+          if (chunk.length === 1 && sameLast > 1) best *= 0.94;
+          ranked.push({ student: st, score: best });
+        }
+        ranked.sort((a, b) => b.score - a.score);
+        if (nameChunks.length === 1) topCandidates = ranked.slice(0, 3);
+        const top = ranked[0];
+        if (top && top.score >= 0.62 && !matched.some(m => m.id === top.student.id)) {
+          matched.push(top.student);
+        }
+      }
+      return { students: matched, candidates: topCandidates };
+    }
+
+    // Cô bấm đổi sang bé gần giống ở preview
+    swapPreviewStudent(studentId) {
+      this.nameOverrideId = studentId;
+      this.nameOverrideText = (this.currentInterimText || '').trim();
+      this.updateCommandPreview();
     }
 
     // Tìm kiếm học sinh khớp nhất từ câu nói (hàm tương thích ngược)
