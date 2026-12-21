@@ -114,6 +114,7 @@
     }
     }
     var lock = Auth.isViewOnly() || (isParentPage && !Auth.hasParentAccess());
+    if (Auth.isViewOnly()) { var cm=document.getElementById('classManageModal'); if(cm){ cm.classList.remove('active'); cm.style.setProperty('display','none','important'); cm.style.setProperty('opacity','0','important'); cm.style.setProperty('pointer-events','none','important'); } }
     document.querySelectorAll('button,input,select,textarea').forEach(function(el){
       if (el.closest('#auth-banner')) return;
       var sig = (el.getAttribute('onclick') || '') + ' ' + (el.id || '') + ' ' + (el.textContent || '');
