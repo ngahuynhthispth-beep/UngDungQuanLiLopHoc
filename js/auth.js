@@ -123,8 +123,8 @@
       });
     }
   }
-  var _obsTimer=null;
-  new MutationObserver(function(muts){ if(!Auth.ready||_applying) return; var relevant=muts.some(function(m){ return !(m.target.closest&&m.target.closest('#auth-banner')); }); if(!relevant) return; clearTimeout(_obsTimer); _obsTimer=setTimeout(applyUi,300); }).observe(document.documentElement, { childList: true, subtree: true });
+  // Không dùng MutationObserver: app tự vẽ lại liên tục sẽ gây vòng lặp treo trang.
+  setInterval(function(){ if(Auth.ready) applyUi(); }, 4000);
 
   function randToken(){ var a=new Uint8Array(24); crypto.getRandomValues(a); return Array.from(a).map(function(b){return b.toString(16).padStart(2,'0');}).join(''); }
   function showTokenManager() {
