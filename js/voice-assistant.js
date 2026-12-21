@@ -120,6 +120,10 @@
       this.lastSessionFinal = '';
       this._lastChipActionTime = 0;
       this.isManualStop = false;
+      this.autoRestartCount = 0;
+      this.autoRestartWindowStart = 0;
+      this.networkRetryCount = 0;
+      this.restartTimer = null;
       this.pendingExecutionCmd = null;
       this.pendingExecutionStudents = null;
       this.pendingExecutionTimer = null;
@@ -258,7 +262,9 @@
       try {
         this.recognition = new SpeechRecognition();
         this.recognition.lang = 'vi-VN';
-        this.recognition.continuous = true; // Bật continuous để không bị Chrome tự ngắt giữa chừng
+        // iOS Safari: continuous=true hay tự ngắt/không ổn định -> tắt, gom câu bằng auto-restart + sessionPrefixText
+        const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+        this.recognition.continuous = !isIOS;
         this.recognition.interimResults = true; // Bật stream thời gian thực để cô thấy chữ ngay khi nói
         this.recognition.maxAlternatives = 1; // Chỉ lấy phương án chính xác nhất, tránh phương án phụ gây thêm/sửa từ
 
@@ -272,12 +278,17 @@
           const wasManualStop = this.isManualStop;
           clearTimeout(this.speechFinalDebounceTimer);
           this.isListening = false;
-          this.updateUiState(false, 'webspeech');
 
-          // Never auto-restart the mic after speech ends; process what was heard and keep mic off
           const pendingText = (this.currentInterimText || '').trim();
+          // Mic tự ngắt (chưa nghe được chữ, hoặc mới nghe một đoạn trên điện thoại):
+          // tự khởi động lại tối đa 5 lần trong 15 giây để cô không phải bấm lại.
+          if (wasListening && !wasManualStop && !this.pendingExecutionCmd && this.tryAutoRestart(pendingText)) {
+            return;
+          }
+          this.updateUiState(false, 'webspeech');
           if (wasListening && !wasManualStop && pendingText && !this.pendingExecutionCmd) {
             this.currentInterimText = '';
+            this.sessionPrefixText = '';
             this.processCommand(pendingText);
           }
         };
@@ -285,10 +296,14 @@
         this.recognition.onerror = (event) => {
           console.warn('Lỗi nhận diện Web Speech:', event.error);
           if (event.error === 'no-speech' || (event.error === 'aborted' && this.isManualStop)) {
-            return;
+            return; // onend sẽ tự khởi động lại nếu cô chưa bấm dừng
           }
           if (event.error === 'aborted' && this.isListening && !this.isManualStop) {
             return;
+          }
+          if (event.error === 'network' && !this.isManualStop && this.networkRetryCount < 2) {
+            this.networkRetryCount++;
+            return; // thử lại qua onend, chưa báo lỗi vội
           }
           this.isListening = false;
           this.updateUiState(false, 'webspeech');
@@ -336,6 +351,8 @@
           const fullLive = [fullFinal, sessionInterim].filter(Boolean).join(' ').trim();
 
           if (fullLive) {
+            this.autoRestartCount = 0;
+            this.networkRetryCount = 0;
             this.updateInterimDisplay(fullLive);
           }
 
@@ -425,9 +442,13 @@
       if (!this.recognition) return;
       try {
         clearTimeout(this.speechFinalDebounceTimer);
+        clearTimeout(this.restartTimer);
         this.currentInterimText = '';
         this.sessionPrefixText = '';
         this.lastSessionFinal = '';
+        this.autoRestartCount = 0;
+        this.autoRestartWindowStart = Date.now();
+        this.networkRetryCount = 0;
         this.recognition.start();
       } catch (e) {
         if (e && e.name === 'InvalidStateError') {
@@ -443,10 +464,48 @@
       }
     }
 
+    // Tự khởi động lại mic khi trình duyệt tự ngắt: tối đa 5 lần / 15 giây, chống vòng lặp
+    tryAutoRestart(pendingText) {
+      const now = Date.now();
+      if (!this.autoRestartWindowStart || now - this.autoRestartWindowStart > 15000) {
+        this.autoRestartWindowStart = now;
+        this.autoRestartCount = 0;
+      }
+      if (this.autoRestartCount >= 5) return false;
+      this.autoRestartCount++;
+      // Giữ chữ đã nghe để gom câu qua các phiên (điện thoại continuous=false)
+      if (pendingText) this.sessionPrefixText = pendingText;
+      this.isListening = true;
+      this.updateUiState(true, 'webspeech');
+      clearTimeout(this.restartTimer);
+      this.restartTimer = setTimeout(() => {
+        if (this.isManualStop || this.pendingExecutionCmd) return;
+        try { this.recognition.start(); } catch (e) {
+          // Đã nghe được chữ mà không restart được nữa thì chốt câu đã nghe
+          const text = (this.currentInterimText || '').trim();
+          this.isListening = false;
+          this.updateUiState(false, 'webspeech');
+          if (text) { this.currentInterimText = ''; this.sessionPrefixText = ''; this.processCommand(text); }
+        }
+      }, 250);
+      // Đã có chữ mà cô ngừng nói: chốt sau 2.5s nếu không nghe thêm
+      if (pendingText) {
+        clearTimeout(this.speechFinalDebounceTimer);
+        this.speechFinalDebounceTimer = setTimeout(() => {
+          if (this.isManualStop || this.pendingExecutionCmd) return;
+          const text = (this.currentInterimText || '').trim();
+          this.stop();
+          if (text) { this.currentInterimText = ''; this.sessionPrefixText = ''; this.processCommand(text); }
+        }, 2500);
+      }
+      return true;
+    }
+
     stopWebSpeech() {
       if (!this.recognition) return;
       try {
         clearTimeout(this.speechFinalDebounceTimer);
+        clearTimeout(this.restartTimer);
         this.recognition.stop();
       } catch (e) {
         console.warn('Lỗi stop recognition:', e);
