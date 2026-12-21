@@ -325,6 +325,7 @@ const StorageManager = {
   },
 
   saveData(data) {
+    if (window.AppAuth && AppAuth.isViewOnly && AppAuth.isViewOnly()) { console.warn('Chế độ chỉ xem: không lưu thay đổi.'); return; }
     const isDefaultClass = this.isPrimaryClass(this.getClassId());
     if (!data || !data.students || data.students.length === 0) {
       console.warn('Không thể lưu danh sách lớp rỗng.');
