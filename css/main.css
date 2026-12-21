@@ -2792,9 +2792,10 @@ body.modal-open-hide-mic .floating-voice-container {
   background: linear-gradient(135deg, #10B981, #059669);
   color: #FFFFFF;
   border: 1.5px solid #A7F3D0;
-  padding: 6px 14px;
-  border-radius: 20px;
-  font-size: 12.5px;
+  padding: 10px 22px;
+  min-height: 44px;
+  border-radius: 22px;
+  font-size: 15px;
   font-weight: 800;
   cursor: pointer;
   display: inline-flex;

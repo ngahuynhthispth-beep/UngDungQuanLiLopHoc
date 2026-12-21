@@ -412,6 +412,29 @@
       }
     }
 
+    // Nút ➤ Gửi: nói xong bấm gửi ngay, không chờ app tự chốt (debounce)
+    sendNow() {
+      if (this._sendingNow) return;
+      // Đang chờ chốt (tự chốt sau im lặng) thì Gửi = áp dụng ngay
+      if (this.pendingExecutionCmd) { this.confirmPendingCommand(); return; }
+      const text = (this.currentInterimText || '').trim();
+      if (!text) return;
+      this._sendingNow = true;
+      try {
+        clearTimeout(this.speechFinalDebounceTimer);
+        this.currentInterimText = '';
+        this.sessionPrefixText = '';
+        const confirmBtn = document.getElementById('btnConfirmVoiceLive');
+        if (confirmBtn) confirmBtn.style.display = 'none';
+        this.stop();
+        this.processCommand(text);
+        // Câu hợp lệ sẽ thành pendingExecutionCmd: áp dụng luôn trong cùng lần bấm Gửi
+        if (this.pendingExecutionCmd) this.confirmPendingCommand();
+      } finally {
+        this._sendingNow = false;
+      }
+    }
+
     start() {
       this.isManualStop = false;
       this.unlockAudio();
@@ -641,7 +664,6 @@
       }
       this.pendingExecutionCmd = null;
       this.pendingExecutionStudents = null;
-      if (confirmBtn) confirmBtn.style.display = 'none';
 
       // Keep exact interim text without substituting words
       const displayText = (interimText || '').trim();
@@ -655,6 +677,7 @@
         liveBar.classList.add('active');
         liveText.innerHTML = `🔴 <strong>Đang nghe:</strong> <em>"${displayText}..."</em>`;
         if (cancelBtn) cancelBtn.style.display = 'inline-flex';
+        if (confirmBtn) { confirmBtn.textContent = '➤ Gửi'; confirmBtn.style.display = displayText ? 'inline-flex' : 'none'; }
 
         this.renderWordChips(displayText);
       }
@@ -1601,9 +1624,9 @@
         if (liveBar && liveText) {
           liveBar.classList.add('active');
           if (isPending) {
-            liveText.innerHTML = `✨ <strong>Đã nhận diện:</strong> ${actionBadge} ${prefix}<strong>${targetText}</strong> <span style="font-size: 11.5px; color: #F59E0B; margin-left: 6px;">(Bấm ✔ Chốt để thực hiện hoặc ✖ Hủy để bỏ)</span>`;
+            liveText.innerHTML = `✨ <strong>Đã nhận diện:</strong> ${actionBadge} ${prefix}<strong>${targetText}</strong> <span style="font-size: 11.5px; color: #F59E0B; margin-left: 6px;">(Bấm ➤ Gửi để thực hiện hoặc ✖ Hủy để bỏ)</span>`;
             if (cancelBtn) cancelBtn.style.display = 'inline-flex';
-            if (confirmBtn) confirmBtn.style.display = 'inline-flex';
+            if (confirmBtn) { confirmBtn.textContent = '➤ Gửi'; confirmBtn.style.display = 'inline-flex'; }
           } else {
             liveText.innerHTML = `✨ <strong>Đã thực hiện:</strong> ${actionBadge} ${prefix}<strong>${targetText}</strong>`;
             if (cancelBtn) cancelBtn.style.display = 'none';
@@ -1806,11 +1829,11 @@
       });
     }
 
-    // Nút [✔ Chốt] trên thanh Live Bar
+    // Nút [➤ Gửi] trên thanh Live Bar: gửi ngay khi nói xong / chốt lệnh đang chờ
     const btnConfirmVoiceLive = document.getElementById('btnConfirmVoiceLive');
     if (btnConfirmVoiceLive) {
       btnConfirmVoiceLive.addEventListener('click', () => {
-        if (window.VoiceAssistant) window.VoiceAssistant.confirmPendingCommand();
+        if (window.VoiceAssistant) window.VoiceAssistant.sendNow();
       });
     }
 
