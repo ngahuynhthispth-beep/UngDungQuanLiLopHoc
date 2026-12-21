@@ -114,7 +114,7 @@
     }
     }
     var lock = Auth.isViewOnly() || (isParentPage && !Auth.hasParentAccess());
-    document.querySelectorAll('button,[onclick],input,select,textarea').forEach(function(el){
+    document.querySelectorAll('button,input,select,textarea').forEach(function(el){
       if (el.closest('#auth-banner')) return;
       var sig = (el.getAttribute('onclick') || '') + ' ' + (el.id || '') + ' ' + (el.textContent || '');
       // Chỉ xem: khoá MỌI nút tương tác, chỉ chừa nút xem/lọc/tìm kiếm
